@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#090d14">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Workouts">
+  <title>TrainingTracker</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-192.svg">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Ambient Iridescent Backdrop -->
+  <div class="ambient-stage" aria-hidden="true">
+    <div class="blob blob-1"></div>
+    <div class="blob blob-2"></div>
+    <div class="blob blob-3"></div>
+    <svg class="grain-overlay" width="100%" height="100%">
+      <filter id="film-grain">
+        <feTurbulence type="fractalNoise" baseFrequency="0.82" numOctaves="3" stitchTiles="stitch" />
+      </filter>
+      <rect width="100%" height="100%" filter="url(#film-grain)" />
+    </svg>
+  </div>
+
+  <main class="app-shell">
+    <!-- Top Header -->
+    <header class="top-bar">
+      <div>
+        <div class="top-date" id="today-date-label">November 26</div>
+        <h1 class="top-title" id="screen-title">Today</h1>
+      </div>
+      <div class="status-pill" id="cycle-badge">
+        <span class="status-dot"></span>
+        <span id="cycle-badge-text">Back + Triceps</span>
+      </div>
+    </header>
+
+    <!-- SCREEN 1: TODAY -->
+    <section id="screen-today" class="screen active" aria-label="Today's recommendation">
+      <article class="glass-squircle hero-card">
+        <div class="hero-top">
+          <div>
+            <div class="hero-label">Next Split</div>
+            <h2 class="hero-split" id="hero-split-title">Back + Triceps</h2>
+          </div>
+          <span class="micro-delta positive" id="hero-days-pill">19d rest</span>
+        </div>
+
+        <p class="hero-rule" id="hero-rule-text"></p>
+
+        <div class="split-switcher" role="tablist" aria-label="Split selector">
+          <button type="button" class="split-chip" data-split="chest+biceps">Chest+Biceps</button>
+          <button type="button" class="split-chip active" data-split="back+triceps">Back+Triceps</button>
+          <button type="button" class="split-chip" data-split="legs+shoulders">Legs+Shoulders</button>
+        </div>
+
+        <div class="hero-actions">
+          <button type="button" class="btn-primary" id="btn-start-workout">Start Workout</button>
+        </div>
+      </article>
+
+      <div class="section-head">
+        <span>Plan &amp; Target Weights</span>
+        <span class="mono-muted" id="prev-split-date">prev 10.31</span>
+      </div>
+
+      <div id="today-plan-list" class="plan-list"></div>
+    </section>
+
+    <!-- SCREEN 2: QUICK LOG -->
+    <section id="screen-log" class="screen" aria-label="Quick set logger">
+      <article class="glass-squircle logger-card">
+        <div class="logger-head">
+          <label class="field-label" for="log-exercise-select">Exercise</label>
+          <div class="rest-timer-pill" id="rest-timer-pill" role="button" tabindex="0" aria-label="Rest timer">
+            <span id="rest-timer-display">90s</span>
+          </div>
+        </div>
+
+        <select id="log-exercise-select" class="glass-select"></select>
+
+        <div class="target-hint" id="log-target-hint">Target: 68 kg × 8 (4 sets)</div>
+
+        <div class="stepper-grid">
+          <div class="stepper-box">
+            <span class="stepper-label">Weight (<span id="weight-unit-label">kg</span>)</span>
+            <div class="stepper-controls">
+              <button type="button" class="step-btn" id="w-minus">−</button>
+              <input type="number" step="0.5" inputmode="decimal" id="input-weight" class="num-input tabular-nums" value="68" aria-label="Weight">
+              <button type="button" class="step-btn" id="w-plus">+</button>
+            </div>
+          </div>
+
+          <div class="stepper-box">
+            <span class="stepper-label">Reps</span>
+            <div class="stepper-controls">
+              <button type="button" class="step-btn" id="r-minus">−</button>
+              <input type="number" step="1" inputmode="numeric" id="input-reps" class="num-input tabular-nums" value="8" aria-label="Reps">
+              <button type="button" class="step-btn" id="r-plus">+</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="quick-reps-row" id="quick-reps-row">
+          <button type="button" class="rep-chip" data-rep="6">6</button>
+          <button type="button" class="rep-chip" data-rep="7">7</button>
+          <button type="button" class="rep-chip active" data-rep="8">8</button>
+          <button type="button" class="rep-chip" data-rep="10">10</button>
+          <button type="button" class="rep-chip" data-rep="12">12</button>
+        </div>
+
+        <button type="button" class="btn-primary full-width" id="btn-add-set">Log Set</button>
+
+        <div class="compact-parser">
+          <input type="text" id="compact-input" class="glass-input mono-text" placeholder="Quick line: 68 8 8 8 8" aria-label="Compact set input">
+          <button type="button" class="btn-ghost" id="btn-parse-compact">Add</button>
+        </div>
+
+        <div class="note-chips" id="note-chips">
+          <button type="button" class="note-chip" data-note="clean">clean</button>
+          <button type="button" class="note-chip" data-note="shallow">shallow</button>
+          <button type="button" class="note-chip" data-note="cheating">cheating</button>
+          <button type="button" class="note-chip" data-note="deloaded">deloaded</button>
+          <button type="button" class="note-chip" data-note="poor sleep">poor sleep</button>
+        </div>
+      </article>
+
+      <div class="section-head">
+        <span>Current Session</span>
+        <button type="button" class="link-btn" id="btn-copy-markdown">Copy as log.md</button>
+      </div>
+
+      <div id="draft-sets-list" class="draft-list"></div>
+
+      <div class="draft-actions">
+        <button type="button" class="btn-secondary" id="btn-save-session">Save Workout</button>
+      </div>
+    </section>
+
+    <!-- SCREEN 3: PROGRESS -->
+    <section id="screen-progress" class="screen" aria-label="Weekly progress">
+      <div class="kpi-pills-row">
+        <div class="pill-metric pill-cyan">
+          <div class="pill-label">Workouts (7d)</div>
+          <div class="pill-value-row">
+            <span class="pill-value tabular-nums" id="kpi-sessions-week">0</span>
+            <span class="micro-delta" id="kpi-sessions-delta">goal 3</span>
+          </div>
+        </div>
+        <div class="pill-metric pill-violet">
+          <div class="pill-label">Last Volume</div>
+          <div class="pill-value-row">
+            <span class="pill-value tabular-nums" id="kpi-volume">0 t</span>
+            <span class="micro-delta positive" id="kpi-volume-delta">0%</span>
+          </div>
+        </div>
+      </div>
+
+      <article class="glass-squircle chart-card">
+        <div class="chart-head">
+          <div>
+            <div class="chart-title" id="chart-title">Session Volume</div>
+            <div class="chart-subtitle tabular-nums" id="chart-peak-label">Peak: —</div>
+          </div>
+          <select id="chart-metric-select" class="glass-select compact-select" aria-label="Chart metric">
+            <option value="volume">Volume (kg)</option>
+            <option value="bench_flat">Flat Bench</option>
+            <option value="squat">Barbell Squat</option>
+            <option value="row_waist">Seated Row</option>
+            <option value="french_press">French Press</option>
+          </select>
+        </div>
+
+        <div class="chart-wrap">
+          <svg id="progress-svg" viewBox="0 0 320 140" preserveAspectRatio="none" role="img" aria-label="Progress chart">
+            <defs>
+              <linearGradient id="curve-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#38bdf8" />
+                <stop offset="55%" stop-color="#a78bfa" />
+                <stop offset="100%" stop-color="#34d399" />
+              </linearGradient>
+              <linearGradient id="area-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stop-color="rgba(125, 211, 252, 0.24)" />
+                <stop offset="100%" stop-color="rgba(125, 211, 252, 0)" />
+              </linearGradient>
+              <filter id="dot-glow" x="-60%" y="-60%" width="220%" height="220%">
+                <feGaussianBlur stdDeviation="3.5" result="blur" />
+                <feMerge>
+                  <feMergeNode in="blur" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
+            </defs>
+            <line id="chart-stem" x1="0" y1="0" x2="0" y2="128" stroke="rgba(255,255,255,0.22)" stroke-width="1" stroke-dasharray="2 3" />
+            <path id="chart-area" d="" fill="url(#area-grad)" />
+            <path id="chart-line" d="" fill="none" stroke="url(#curve-grad)" stroke-width="1.35" stroke-linecap="round" />
+            <circle id="chart-peak-dot" cx="0" cy="0" r="4.2" fill="#7dd3fc" filter="url(#dot-glow)" />
+          </svg>
+          <div class="chart-x-labels tabular-nums" id="chart-x-labels"></div>
+        </div>
+      </article>
+
+      <div class="section-head">
+        <span>Workout History</span>
+        <span class="mono-muted" id="history-count">10 logs</span>
+      </div>
+
+      <div id="history-list" class="history-list"></div>
+    </section>
+  </main>
+
+  <!-- Floating Bottom Tab Bar -->
+  <nav class="tab-bar" aria-label="Navigation">
+    <button type="button" class="tab-btn active" data-screen="today">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v3m0 12v3M4.9 4.9l2.1 2.1m10 10l2.1 2.1M3 12h3m12 0h3M4.9 19.1l2.1-2.1m10-10l2.1-2.1"/><circle cx="12" cy="12" r="4"/></svg>
+      <span>Today</span>
+    </button>
+    <button type="button" class="tab-btn" data-screen="log">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14" stroke-linecap="round"/></svg>
+      <span>Log</span>
+    </button>
+    <button type="button" class="tab-btn" data-screen="progress">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 17l5-5 4 3 7-8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>Progress</span>
+    </button>
+  </nav>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="data.js" defer></script>
+  <script src="app.js" defer></script>
+</body>
+</html>
