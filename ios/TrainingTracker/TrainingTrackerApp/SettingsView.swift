@@ -1,19 +1,103 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
+
+private struct WorkoutDocument: FileDocument {
+    static let readableContentTypes: [UTType] = [.json]
+    let data: Data
+
+    init(data: Data) { self.data = data }
+
+    init(configuration: ReadConfiguration) throws {
+        guard let bytes = configuration.file.regularFileContents else { throw WorkoutStore.BackupError.invalidData }
+        data = bytes
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
+    }
+}
 
 struct SettingsView: View {
     @Binding var designStyle: DesignStyle
     @Binding var palette: ThemePalette
+    let onImport: () -> Void
+    @State private var document: WorkoutDocument?
+    @State private var exporting = false
+    @State private var importing = false
+    @State private var pending: Data?
+    @State private var chooseMode = false
+    @State private var confirmReplace = false
+    @State private var message: String?
 
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(spacing: 14) {
                 designStyleCard
                 themePaletteCard
+                backupCard
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 96)
         }
+    }
+
+    private var backupCard: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Управление данными").font(.headline).foregroundStyle(.white)
+            Button("Экспортировать данные", systemImage: "square.and.arrow.up") {
+                do {
+                    document = WorkoutDocument(data: try WorkoutStore.shared.exportBackup())
+                    exporting = true
+                } catch { message = error.localizedDescription }
+            }
+            Divider()
+            Button("Импортировать данные", systemImage: "square.and.arrow.down") { importing = true }
+                .confirmationDialog("Как импортировать тренировки?", isPresented: $chooseMode, titleVisibility: .visible) {
+                    Button("Объединить") { apply(.merge) }
+                    Button("Заменить", role: .destructive) { confirmReplace = true }
+                    Button("Отмена", role: .cancel) { pending = nil }
+                } message: {
+                    Text("При объединении сохранятся текущие записи и незавершённая тренировка.")
+                }
+        }
+        .tint(palette.primaryGlow)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(20)
+        .background(GlassCardSurface(cornerRadius: 30, palette: palette, style: designStyle,
+                                     accentTop: palette.primaryGlow, accentBottom: palette.secondaryGlow))
+        .fileExporter(isPresented: $exporting, document: document, contentType: .json, defaultFilename: "backup.workouts.json") { result in
+            document = nil
+            if case .failure(let error) = result { message = error.localizedDescription }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+            do {
+                let url = try result.get()
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                pending = try Data(contentsOf: url)
+                chooseMode = true
+            } catch { message = error.localizedDescription }
+        }
+        .alert("Заменить все данные тренировок?", isPresented: $confirmReplace) {
+            Button("Отмена", role: .cancel) { pending = nil }
+            Button("Заменить", role: .destructive) { apply(.replace) }
+        } message: {
+            Text("Тренировки, черновик, упражнения, группы мышц и места будут заменены данными из файла. Отменить это действие нельзя.")
+        }
+        .alert("Управление данными", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
+            Button("ОК", role: .cancel) {}
+        } message: { Text(message ?? "") }
+    }
+
+    private func apply(_ mode: WorkoutStore.ImportMode) {
+        guard let data = pending else { return }
+        pending = nil
+        do {
+            try WorkoutStore.shared.importBackup(data, mode: mode)
+            onImport()
+            message = "Импорт завершён. Тренировок в журнале: \(WorkoutStore.shared.loadSessions().count)."
+        } catch { message = error.localizedDescription }
     }
 
     private var designStyleCard: some View {

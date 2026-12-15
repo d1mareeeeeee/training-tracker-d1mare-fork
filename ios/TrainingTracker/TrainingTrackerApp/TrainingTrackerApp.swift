@@ -90,10 +90,10 @@ struct ContentView: View {
                     )
                     .tag(AppTab.progress)
 
-                    SettingsView(
-                        designStyle: $designStyle,
-                        palette: $palette
-                    )
+                    SettingsView(designStyle: $designStyle, palette: $palette) {
+                        sessions = WorkoutStore.shared.loadSessions()
+                        WidgetCenter.shared.reloadAllTimelines()
+                    }
                     .tag(AppTab.settings)
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))

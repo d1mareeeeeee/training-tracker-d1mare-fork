@@ -256,8 +256,10 @@ final class WorkoutStore {
     private let freeSessionDraftKey = "t11_free_session_draft_v1"
     private let locationsKey = "t11_locations_v1"
 
-    private var defaults: UserDefaults {
-        UserDefaults(suiteName: Self.appGroupID) ?? .standard
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = UserDefaults(suiteName: WorkoutStore.appGroupID) ?? .standard) {
+        self.defaults = defaults
     }
 
     func loadPalette() -> ThemePalette {
@@ -558,4 +560,121 @@ final class WorkoutStore {
     }
 
     static let initialSessions: [WorkoutSession] = []
+}
+
+extension WorkoutStore {
+    private struct Backup: Codable {
+        let version: Int
+        var sessions: [WorkoutSession]
+        var library: [LibraryExercise]
+        var muscleGroups: [String]
+        var locations: [String]
+        var draft: WorkoutSession?
+    }
+
+    private func snapshot() -> Backup {
+        Backup(version: 1, sessions: loadSessions(), library: loadLibrary(), muscleGroups: loadMuscleGroups(),
+               locations: loadLocations(), draft: loadFreeSessionDraft())
+    }
+
+    func exportBackup() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try encoder.encode(snapshot())
+    }
+
+    enum ImportMode { case replace, merge }
+
+    private func merging(_ incoming: Backup) -> Backup {
+        var result = snapshot()
+        func union(_ current: [String], _ extra: [String]) -> [String] {
+            var seen = Set(current.map { $0.lowercased() })
+            return current + extra.filter { seen.insert($0.lowercased()).inserted }
+        }
+        result.locations = union(result.locations, incoming.locations)
+        result.muscleGroups = union(result.muscleGroups, incoming.muscleGroups)
+        var mapping: [String: LibraryExercise] = [:]
+        for var item in incoming.library {
+            if let group = item.muscleGroup {
+                item.muscleGroup = result.muscleGroups.first { $0.lowercased() == group.lowercased() } ?? group
+            }
+            if let match = result.library.first(where: { $0.id == item.id }) ?? result.library.first(where: {
+                $0.name.lowercased() == item.name.lowercased() && $0.muscleGroup == item.muscleGroup
+            }) {
+                mapping[item.id] = match
+            } else {
+                result.library.append(item)
+                mapping[item.id] = item
+            }
+        }
+        func mapped(_ source: WorkoutSession) -> WorkoutSession {
+            var session = source
+            for i in session.entries.indices {
+                guard let item = mapping[session.entries[i].key] else { continue }
+                session.entries[i].key = item.id
+                session.entries[i].name = item.name
+                session.entries[i].muscleGroup = item.muscleGroup
+            }
+            session.location = result.locations.first { $0.lowercased() == source.location.lowercased() } ?? source.location
+            return session
+        }
+        let ids = Set(result.sessions.map(\.id))
+        let additions = incoming.sessions.filter { !ids.contains($0.id) }.map(mapped)
+        result.sessions += additions
+        if result.draft == nil, let draft = incoming.draft, !result.sessions.contains(where: { $0.id == draft.id }) {
+            result.draft = mapped(draft)
+        }
+        return result
+    }
+
+    enum BackupError: LocalizedError {
+        case unsupportedVersion, invalidData
+        var errorDescription: String? {
+            switch self {
+            case .unsupportedVersion: return "Версия резервной копии не поддерживается."
+            case .invalidData: return "Файл повреждён или не является резервной копией тренировок."
+            }
+        }
+    }
+
+    func importBackup(_ data: Data, mode: ImportMode) throws {
+        struct Header: Decodable { let version: Int }
+        let decoder = JSONDecoder()
+        guard let header = try? decoder.decode(Header.self, from: data) else { throw BackupError.invalidData }
+        guard header.version == 1 else { throw BackupError.unsupportedVersion }
+        guard let incoming = try? decoder.decode(Backup.self, from: data) else { throw BackupError.invalidData }
+        let backup = mode == .merge ? merging(incoming) : incoming
+        try validate(incoming)
+        if mode == .merge { try validate(backup) }
+        saveSessions(backup.sessions)
+        saveLibrary(backup.library)
+        defaults.set(backup.locations, forKey: locationsKey)
+        defaults.set(backup.muscleGroups, forKey: muscleGroupsKey)
+        saveFreeSessionDraft(backup.draft)
+    }
+
+    private func validate(_ backup: Backup) throws {
+        let dates = DateFormatter()
+        dates.locale = Locale(identifier: "en_US_POSIX")
+        dates.dateFormat = "yyyy-MM-dd"
+        var ids = Set<String>()
+        var keys = Set<String>()
+        for item in backup.library {
+            guard !item.id.isEmpty, !item.name.isEmpty, keys.insert(item.id).inserted else { throw BackupError.invalidData }
+        }
+        for session in backup.sessions + (backup.draft.map { [$0] } ?? []) {
+            guard !session.id.isEmpty, ids.insert(session.id).inserted,
+                  !session.entries.isEmpty || session.id == backup.draft?.id,
+                  let date = dates.date(from: session.date), dates.string(from: date) == session.date else {
+                throw BackupError.invalidData
+            }
+            var exercises = Set<String>()
+            for entry in session.entries {
+                guard !entry.key.isEmpty, !entry.name.isEmpty, exercises.insert(entry.key).inserted,
+                      WeightUnit.all.contains(entry.unit), entry.sets.allSatisfy({
+                          $0.weight >= 0 && $0.weight < Double(Int.max) && $0.reps >= 0 && $0.partialReps >= 0 && abs($0.rir ?? 0) < Double(Int.max)
+                      }) else { throw BackupError.invalidData }
+            }
+        }
+    }
 }
