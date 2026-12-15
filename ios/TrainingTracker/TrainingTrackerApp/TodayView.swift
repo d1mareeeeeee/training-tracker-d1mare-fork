@@ -1,54 +1,48 @@
 import SwiftUI
 
 struct TodayView: View {
-    let program: [WorkoutDay]
     let sessions: [WorkoutSession]
-    @Binding var selectedDayId: String
     let palette: ThemePalette
     let style: DesignStyle
-    let onStartWorkout: () -> Void
-    let onSelectExercise: (ExercisePlan) -> Void
-    let onEditProgram: () -> Void
-
-    private var activeDay: WorkoutDay {
-        program.first(where: { $0.id == selectedDayId })
-            ?? program.first
-            ?? WorkoutStore.defaultProgram[0]
+    let onNewSession: () -> Void
+    let onEditSession: (WorkoutSession) -> Void
+    private var sortedSessions: [WorkoutSession] {
+        sessions.sorted { $0.date > $1.date }
     }
 
-    private var daysSinceLast: Int {
-        guard let last = sessions.sorted(by: { $0.date > $1.date }).first else { return 0 }
-        let df = DateFormatter()
-        df.dateFormat = "yyyy-MM-dd"
-        guard let date = df.date(from: last.date) else { return 0 }
+    private var daysSinceLast: Int? {
+        guard let last = sortedSessions.first,
+              let date = Self.parseDate(last.date) else { return nil }
         let cal = Calendar.current
-        let startLast = cal.startOfDay(for: date)
-        let startNow = cal.startOfDay(for: Date())
-        return max(0, cal.dateComponents([.day], from: startLast, to: startNow).day ?? 0)
+        return max(0, cal.dateComponents([.day], from: cal.startOfDay(for: date), to: cal.startOfDay(for: Date())).day ?? 0)
     }
 
     var body: some View {
-        let day = activeDay
-        let plan = WorkoutStore.shared.buildPlan(for: day, sessions: sessions)
-
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 14) {
-                heroCard(day: day)
+            VStack(alignment: .leading, spacing: 12) {
+                heroCard
 
                 HStack {
-                    Text("Plan & Target Weights")
+                    Text("Прошлые тренировки")
                         .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.68))
+                        .foregroundStyle(.white.opacity(0.72))
                     Spacer()
-                    Text("\(plan.count) exercises")
+                    Text("\(sortedSessions.count)")
                         .font(.caption.monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.48))
+                        .foregroundStyle(.white.opacity(0.5))
                 }
                 .padding(.horizontal, 4)
-                .padding(.top, 2)
+                .padding(.top, 4)
 
-                ForEach(plan) { ex in
-                    exerciseRow(ex)
+                if sortedSessions.isEmpty {
+                    Text("Тренировок пока нет.")
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.55))
+                        .padding(.horizontal, 4)
+                } else {
+                    ForEach(sortedSessions) { session in
+                        sessionRow(session)
+                    }
                 }
             }
             .padding(.horizontal, 16)
@@ -56,53 +50,28 @@ struct TodayView: View {
         }
     }
 
-    private func heroCard(day: WorkoutDay) -> some View {
+    private var heroCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Next Split")
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.68))
-                    Text(day.title)
-                        .font(.system(size: 24, weight: .medium))
-                        .foregroundStyle(.white)
-                        .lineLimit(2)
-                }
+                Text("Готов к тренировке?")
+                    .font(.system(size: 24, weight: .medium))
+                    .foregroundStyle(.white)
 
                 Spacer(minLength: 8)
 
-                HStack(spacing: 6) {
-                    Text(daysSinceLast == 0 ? "Trained today" : "\(daysSinceLast)d rest")
+                if let days = daysSinceLast {
+                    Text(days == 0 ? "Тренировка сегодня" : "Отдых \(days) дн.")
                         .font(.caption.weight(.semibold).monospacedDigit())
                         .foregroundStyle(.white.opacity(0.92))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
                         .background(Color.white.opacity(0.14), in: Capsule())
                         .overlay(Capsule().stroke(Color.white.opacity(0.30), lineWidth: 0.9))
-
-                    Button(action: onEditProgram) {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.90))
-                            .frame(width: 28, height: 28)
-                            .background(Color.white.opacity(0.12), in: Circle())
-                            .overlay(Circle().stroke(Color.white.opacity(0.28), lineWidth: 0.85))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Edit Days")
                 }
             }
 
-            if !day.shortNote.isEmpty {
-                Text(day.shortNote)
-                    .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.74))
-            }
-
-            daySelectorPills
-
-            Button(action: onStartWorkout) {
-                Text("Start Workout")
+            Button(action: onNewSession) {
+                Label("Новая тренировка", systemImage: "plus")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
@@ -124,73 +93,33 @@ struct TodayView: View {
         )
     }
 
-    @ViewBuilder
-    private var daySelectorPills: some View {
-        if program.count <= 3 {
-            HStack(spacing: 6) {
-                ForEach(program) { item in
-                    dayPillButton(item, compactTitle: item.title.replacingOccurrences(of: " + ", with: "+"), stretch: true)
-                }
-            }
-        } else {
-            HorizontalEdgeFadeScrollView {
-                HStack(spacing: 8) {
-                    ForEach(program) { item in
-                        dayPillButton(item, compactTitle: item.title, stretch: false)
-                    }
-                }
-                .padding(.vertical, 1)
-            }
-        }
-    }
-
-    private func dayPillButton(_ item: WorkoutDay, compactTitle: String, stretch: Bool) -> some View {
-        let active = activeDay.id == item.id
+    private func sessionRow(_ session: WorkoutSession) -> some View {
+        var seen = Set<String>()
+        let groups = session.entries.compactMap(\.muscleGroup).filter { seen.insert($0).inserted }
         return Button {
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                selectedDayId = item.id
-            }
-        } label: {
-            Text(compactTitle)
-                .font(.system(size: 11.5, weight: .semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(stretch ? 0.82 : 1.0)
-                .fixedSize(horizontal: !stretch, vertical: false)
-                .foregroundStyle(active ? Color.black : .white.opacity(0.76))
-                .frame(maxWidth: stretch ? .infinity : nil)
-                .padding(.horizontal, stretch ? 8 : 13)
-                .padding(.vertical, 8)
-                .background(Capsule().fill(active ? Color.white : Color.white.opacity(style == .obsidianLens ? 0.06 : 0.09)))
-                .overlay(Capsule().stroke(Color.white.opacity(active ? 0 : 0.18), lineWidth: 0.8))
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func exerciseRow(_ ex: ExercisePlan) -> some View {
-        Button {
-            onSelectExercise(ex)
+            onEditSession(session)
         } label: {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(ex.name)
-                        .font(.system(size: 15, weight: .medium))
+                    Text(Self.displayDate(session.date))
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.white)
-                    Text(ex.prevSummary)
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.56))
-                        .lineLimit(2)
+                    if !session.location.isEmpty {
+                        Label(session.location, systemImage: "mappin.and.ellipse")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(palette.primaryGlow)
+                    }
+                    if !groups.isEmpty {
+                        Text(groups.joined(separator: " · "))
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.6))
+                            .multilineTextAlignment(.leading)
+                    }
                 }
-
                 Spacer(minLength: 8)
-
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text("\(WorkoutStore.formatWeight(ex.targetWeight)) \(ex.unit)")
-                        .font(.system(size: 16, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(.white)
-                    Text("\(ex.targetSets)×\(ex.targetReps) · \(ex.rationale)")
-                        .font(.caption)
-                        .foregroundStyle(palette.primaryGlow)
-                }
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.4))
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
@@ -223,5 +152,20 @@ struct TodayView: View {
                 endPoint: .bottomTrailing
             )
         }
+    }
+
+    static func parseDate(_ raw: String) -> Date? {
+        let df = DateFormatter()
+        df.dateFormat = "yyyy-MM-dd"
+        return df.date(from: raw)
+    }
+
+    /// "2026-12-15" -> "вт, 15 дек. 2026"
+    static func displayDate(_ raw: String) -> String {
+        guard let date = parseDate(raw) else { return raw }
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "ru_RU")
+        df.dateFormat = "EEE, d MMM yyyy"
+        return df.string(from: date)
     }
 }

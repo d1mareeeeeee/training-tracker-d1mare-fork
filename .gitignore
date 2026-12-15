@@ -26,6 +26,12 @@ build/
 *.perspectivev3
 !default.perspectivev3
 
+# Local workout history and exports
+/private-workouts/
+/ios/TrainingTracker/TrainingTrackerApp/HistoryImport.swift
+*.workouts.json
+*.xcappdata/
+
 # Backups, agent config & secrets
 *.bak-*
 .agents/

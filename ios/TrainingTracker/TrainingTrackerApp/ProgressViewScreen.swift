@@ -1,7 +1,6 @@
 import SwiftUI
 
 struct ProgressViewScreen: View {
-    let program: [WorkoutDay]
     let sessions: [WorkoutSession]
     let palette: ThemePalette
     let style: DesignStyle
@@ -54,11 +53,7 @@ struct ProgressViewScreen: View {
         if current == 0 {
             return "0%"
         }
-        return "+\(current) wk"
-    }
-
-    private var weeklyTargetCount: Int {
-        max(1, program.count)
+        return "+\(current) за нед."
     }
 
     var body: some View {
@@ -71,33 +66,39 @@ struct ProgressViewScreen: View {
                     onTapArrow: onQuickLog
                 )
 
+                ExerciseProgressCard(
+                    sessions: sessions,
+                    palette: palette,
+                    style: style
+                )
+
                 LazyVGrid(
                     columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
                     spacing: 10
                 ) {
                     LuminousMetricPill(
-                        title: "Workouts / 7d",
+                        title: "Тренировок за 7 дн.",
                         value: "\(sessionsThisWeek)",
-                        unit: "/\(weeklyTargetCount)",
+                        unit: "",
                         delta: weeklyDeltaLabel,
                         colors: [Color(red: 0.95, green: 0.52, blue: 0.72), Color(red: 0.45, green: 0.68, blue: 0.54)],
                         style: style
                     )
 
                     LuminousMetricPill(
-                        title: "Last Volume",
+                        title: "Последний объём",
                         value: lastVolumeTons,
-                        unit: "t",
+                        unit: "т",
                         delta: volumeDelta,
                         colors: [palette.primaryGlow, palette.tertiaryGlow],
                         style: style
                     )
 
                     LuminousMetricPill(
-                        title: "Recovery",
+                        title: "Отдых",
                         value: "\(daysRest)",
-                        unit: "d",
-                        delta: daysRest == 0 ? "Today" : "Ready",
+                        unit: "дн.",
+                        delta: daysRest == 0 ? "Сегодня" : "Готов",
                         colors: [palette.secondaryGlow, Color(red: 0.96, green: 0.74, blue: 0.38)],
                         style: style
                     )
@@ -106,11 +107,11 @@ struct ProgressViewScreen: View {
                 }
 
                 HStack {
-                    Text("Workout History")
+                    Text("История тренировок")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(.white.opacity(0.72))
                     Spacer()
-                    Text("\(sorted.count) logs")
+                    Text("\(sorted.count) зап.")
                         .font(.caption.monospaced())
                         .foregroundStyle(.white.opacity(0.5))
                 }
@@ -175,7 +176,7 @@ struct ProgressViewScreen: View {
             .shadow(color: .black.opacity(style == .obsidianLens ? 0.45 : 0.34), radius: 14, x: 0, y: 8)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Quick Log")
+        .accessibilityLabel("Новая тренировка")
     }
 
     @ViewBuilder
@@ -242,7 +243,7 @@ struct ProgressViewScreen: View {
 
             ForEach(Array(session.entries.enumerated()), id: \.offset) { _, entry in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(entry.name)
+                    Text(entry.displayName)
                         .font(.caption)
                         .foregroundStyle(.white.opacity(0.68))
                         .lineLimit(1)
@@ -451,7 +452,7 @@ struct VolumeCurveCard: View {
 
     @State private var selectedIndex: Int?
 
-    private let weekLetters = ["M", "T", "W", "T", "F", "S", "S"]
+    private let weekLetters = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
 
     private var todayWeekdayIndex: Int {
         let wd = Calendar.current.component(.weekday, from: Date())
@@ -488,7 +489,7 @@ struct VolumeCurveCard: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Session Volume")
+                    Text("Объём тренировки")
                         .font(.system(size: 16, weight: .regular))
                         .foregroundStyle(.white.opacity(0.92))
                     if let activeSession {
@@ -528,7 +529,7 @@ struct VolumeCurveCard: View {
 
                 ZStack {
                     if pts.isEmpty {
-                        Text("Log a workout to view volume curve")
+                        Text("Запиши тренировку, чтобы увидеть график объёма")
                             .font(.caption)
                             .foregroundStyle(.white.opacity(0.5))
                     } else {
@@ -653,7 +654,7 @@ struct VolumeCurveCard: View {
 
     private func selectedReadout(for session: WorkoutSession) -> String {
         let tons = String(format: "%.1f", session.totalVolumeKg / 1000.0)
-        return "\(tons) t · \(shortDateMonthDay(session.date))"
+        return "\(tons) т · \(shortDateMonthDay(session.date))"
     }
 
     private func shortDateMonthDay(_ raw: String) -> String {
@@ -661,8 +662,8 @@ struct VolumeCurveCard: View {
         inDf.dateFormat = "yyyy-MM-dd"
         guard let date = inDf.date(from: raw) else { return raw }
         let outDf = DateFormatter()
-        outDf.locale = Locale(identifier: "en_US")
-        outDf.dateFormat = "MMM d"
+        outDf.locale = Locale(identifier: "ru_RU")
+        outDf.dateFormat = "d MMM"
         return outDf.string(from: date)
     }
 

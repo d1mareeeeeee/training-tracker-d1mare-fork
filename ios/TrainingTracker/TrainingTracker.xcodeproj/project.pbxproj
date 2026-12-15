@@ -14,17 +14,13 @@
 		A1B2C3D40000000000000005 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A1B2C3D4000000000000000B /* WidgetKit.framework */; };
 		A1B2C3D40000000000000006 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A1B2C3D4000000000000000C /* SwiftUI.framework */; };
 		A1B2C3D40000000000000007 /* TrainingTrackerWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000011 /* TrainingTrackerWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		A1B2C3D40000000000000111 /* LiveActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000101 /* LiveActivityAttributes.swift */; };
-		A1B2C3D40000000000000112 /* RestTimerIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000102 /* RestTimerIntents.swift */; };
 		A1B2C3D40000000000000114 /* LiquidGlassKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000104 /* LiquidGlassKit.swift */; };
-		A1B2C3D40000000000000115 /* RestTimerManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000105 /* RestTimerManager.swift */; };
 		A1B2C3D40000000000000116 /* TodayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000106 /* TodayView.swift */; };
-		A1B2C3D40000000000000117 /* QuickLogView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000107 /* QuickLogView.swift */; };
+		A1B2C3D40000000000000190 /* FreeSessionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000180 /* FreeSessionView.swift */; };
+		A1B2C3D40000000000000191 /* ExercisesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000181 /* ExercisesView.swift */; };
+		A1B2C3D40000000000000192 /* ExerciseProgressCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000182 /* ExerciseProgressCard.swift */; };
 		A1B2C3D40000000000000118 /* ProgressViewScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000108 /* ProgressViewScreen.swift */; };
 		A1B2C3D40000000000000119 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000109 /* SettingsView.swift */; };
-		A1B2C3D4000000000000011A /* ProgramEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4000000000000010A /* ProgramEditorView.swift */; };
-		A1B2C3D40000000000000121 /* LiveActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000101 /* LiveActivityAttributes.swift */; };
-		A1B2C3D40000000000000122 /* RestTimerIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000102 /* RestTimerIntents.swift */; };
 		A1B2C3D400000000W0000001 /* TrainingTrackerWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D400000000W0000002 /* TrainingTrackerWatchApp.swift */; };
 		A1B2C3D400000000W0000003 /* WorkoutModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000009 /* WorkoutModels.swift */; };
 /* End PBXBuildFile section */
@@ -64,15 +60,13 @@
 		A1B2C3D4000000000000000F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A1B2C3D40000000000000010 /* TrainingTracker.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TrainingTracker.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1B2C3D40000000000000011 /* TrainingTrackerWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = TrainingTrackerWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		A1B2C3D40000000000000101 /* LiveActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityAttributes.swift; sourceTree = "<group>"; };
-		A1B2C3D40000000000000102 /* RestTimerIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RestTimerIntents.swift; sourceTree = "<group>"; };
 		A1B2C3D40000000000000104 /* LiquidGlassKit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiquidGlassKit.swift; sourceTree = "<group>"; };
-		A1B2C3D40000000000000105 /* RestTimerManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RestTimerManager.swift; sourceTree = "<group>"; };
 		A1B2C3D40000000000000106 /* TodayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayView.swift; sourceTree = "<group>"; };
-		A1B2C3D40000000000000107 /* QuickLogView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickLogView.swift; sourceTree = "<group>"; };
+		A1B2C3D40000000000000180 /* FreeSessionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FreeSessionView.swift; sourceTree = "<group>"; };
+		A1B2C3D40000000000000181 /* ExercisesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExercisesView.swift; sourceTree = "<group>"; };
+		A1B2C3D40000000000000182 /* ExerciseProgressCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExerciseProgressCard.swift; sourceTree = "<group>"; };
 		A1B2C3D40000000000000108 /* ProgressViewScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProgressViewScreen.swift; sourceTree = "<group>"; };
 		A1B2C3D40000000000000109 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
-		A1B2C3D4000000000000010A /* ProgramEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProgramEditorView.swift; sourceTree = "<group>"; };
 		A1B2C3D4000000000000010B /* TrainingTrackerWatch.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = TrainingTrackerWatch.entitlements; sourceTree = "<group>"; };
 		A1B2C3D400000000W0000002 /* TrainingTrackerWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrainingTrackerWatchApp.swift; sourceTree = "<group>"; };
 		A1B2C3D400000000W0000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -121,8 +115,6 @@
 			isa = PBXGroup;
 			children = (
 				A1B2C3D40000000000000009 /* WorkoutModels.swift */,
-				A1B2C3D40000000000000101 /* LiveActivityAttributes.swift */,
-				A1B2C3D40000000000000102 /* RestTimerIntents.swift */,
 			);
 			path = Shared;
 			sourceTree = "<group>";
@@ -132,12 +124,12 @@
 			children = (
 				A1B2C3D40000000000000008 /* TrainingTrackerApp.swift */,
 				A1B2C3D40000000000000104 /* LiquidGlassKit.swift */,
-				A1B2C3D40000000000000105 /* RestTimerManager.swift */,
 				A1B2C3D40000000000000106 /* TodayView.swift */,
-				A1B2C3D40000000000000107 /* QuickLogView.swift */,
+				A1B2C3D40000000000000180 /* FreeSessionView.swift */,
+				A1B2C3D40000000000000181 /* ExercisesView.swift */,
+				A1B2C3D40000000000000182 /* ExerciseProgressCard.swift */,
 				A1B2C3D40000000000000108 /* ProgressViewScreen.swift */,
 				A1B2C3D40000000000000109 /* SettingsView.swift */,
-				A1B2C3D4000000000000010A /* ProgramEditorView.swift */,
 				A1B2C3D4000000000000000D /* TrainingTracker.entitlements */,
 			);
 			path = TrainingTrackerApp;
@@ -255,10 +247,10 @@
 			};
 			buildConfigurationList = A1B2C3D4000000000000001F /* Build configuration list for PBXProject "TrainingTracker" */;
 			compatibilityVersion = "Xcode 14.0";
-			developmentRegion = en;
+			developmentRegion = ru;
 			hasScannedForEncodings = 0;
 			knownRegions = (
-				en,
+				ru,
 				Base,
 			);
 			mainGroup = A1B2C3D40000000000000019;
@@ -280,15 +272,13 @@
 			files = (
 				A1B2C3D40000000000000001 /* TrainingTrackerApp.swift in Sources */,
 				A1B2C3D40000000000000002 /* WorkoutModels.swift in Sources */,
-				A1B2C3D40000000000000111 /* LiveActivityAttributes.swift in Sources */,
-				A1B2C3D40000000000000112 /* RestTimerIntents.swift in Sources */,
 				A1B2C3D40000000000000114 /* LiquidGlassKit.swift in Sources */,
-				A1B2C3D40000000000000115 /* RestTimerManager.swift in Sources */,
 				A1B2C3D40000000000000116 /* TodayView.swift in Sources */,
-				A1B2C3D40000000000000117 /* QuickLogView.swift in Sources */,
+				A1B2C3D40000000000000190 /* FreeSessionView.swift in Sources */,
+				A1B2C3D40000000000000191 /* ExercisesView.swift in Sources */,
+				A1B2C3D40000000000000192 /* ExerciseProgressCard.swift in Sources */,
 				A1B2C3D40000000000000118 /* ProgressViewScreen.swift in Sources */,
 				A1B2C3D40000000000000119 /* SettingsView.swift in Sources */,
-				A1B2C3D4000000000000011A /* ProgramEditorView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -298,8 +288,6 @@
 			files = (
 				A1B2C3D40000000000000003 /* TrainingTrackerWidget.swift in Sources */,
 				A1B2C3D40000000000000004 /* WorkoutModels.swift in Sources */,
-				A1B2C3D40000000000000121 /* LiveActivityAttributes.swift in Sources */,
-				A1B2C3D40000000000000122 /* RestTimerIntents.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -356,7 +344,6 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
@@ -373,7 +360,6 @@
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;

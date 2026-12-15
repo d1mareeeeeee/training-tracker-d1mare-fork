@@ -2,23 +2,23 @@ import SwiftUI
 
 enum AppTab: Int, CaseIterable {
     case today = 0
-    case log = 1
+    case exercises = 1
     case progress = 2
     case settings = 3
 
     var title: String {
         switch self {
-        case .today: return "Today"
-        case .log: return "Log"
-        case .progress: return "Progress"
-        case .settings: return "Settings"
+        case .today: return "Главная"
+        case .exercises: return "Упражнения"
+        case .progress: return "Прогресс"
+        case .settings: return "Настройки"
         }
     }
 
     var icon: String {
         switch self {
         case .today: return "sparkles"
-        case .log: return "plus"
+        case .exercises: return "dumbbell"
         case .progress: return "chart.xyaxis.line"
         case .settings: return "gearshape"
         }
@@ -101,7 +101,7 @@ struct AtmosphericBackdrop: View {
                     lineWidth: 3.0
                 )
                 .frame(width: 310, height: 140)
-                .rotationEffect(.degrees(activeTab == .log ? -14 : -22))
+                .rotationEffect(.degrees(activeTab == .exercises ? -14 : -22))
                 .blur(radius: 3.5)
                 .offset(x: primaryXOffset + 24, y: -148)
 
@@ -241,7 +241,7 @@ struct AtmosphericBackdrop: View {
     private var primaryXOffset: CGFloat {
         switch activeTab {
         case .today: return -85
-        case .log: return -30
+        case .exercises: return -30
         case .progress: return -110
         case .settings: return -65
         }
@@ -433,7 +433,7 @@ struct GlassCardSurface: View {
 
 struct TopHeaderBar: View {
     let title: String
-    let dayTitle: String
+    let dayTitle: String?
     let palette: ThemePalette
     let style: DesignStyle
     var trailingActionIcon: String? = nil
@@ -441,8 +441,8 @@ struct TopHeaderBar: View {
 
     private var dateLabel: String {
         let df = DateFormatter()
-        df.locale = Locale(identifier: "en_US")
-        df.dateFormat = "MMMM d"
+        df.locale = Locale(identifier: "ru_RU")
+        df.dateFormat = "d MMMM"
         return df.string(from: Date())
     }
 
@@ -463,7 +463,9 @@ struct TopHeaderBar: View {
             Spacer(minLength: 6)
 
             HStack(spacing: 8) {
-                dayPill
+                if dayTitle != nil {
+                    dayPill
+                }
 
                 if let icon = trailingActionIcon, let action = onTrailingAction {
                     Button(action: action) {
@@ -486,7 +488,7 @@ struct TopHeaderBar: View {
                 .fill(palette.primaryGlow)
                 .frame(width: 6, height: 6)
                 .shadow(color: palette.primaryGlow, radius: 5)
-            Text(dayTitle)
+            Text(dayTitle ?? "")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.white.opacity(0.92))
                 .lineLimit(1)
