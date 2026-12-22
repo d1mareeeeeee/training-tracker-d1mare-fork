@@ -14,6 +14,8 @@
   const STORAGE_DRAFT = 't11_draft_en_v1';
   const REST_DURATION_MS = 90000;
   const inputAnimFrames = new WeakMap();
+  const numericAnimFrames = new WeakMap();
+  let chartAnimFrame = null;
 
   const initialDraft = loadDraft();
   const state = {
@@ -45,7 +47,11 @@
   }
 
   function saveSessions() {
-    localStorage.setItem(STORAGE_SESSIONS, JSON.stringify(state.sessions));
+    try {
+      localStorage.setItem(STORAGE_SESSIONS, JSON.stringify(state.sessions));
+    } catch {
+      showToast('Storage unavailable');
+    }
   }
 
   function loadDraft() {
@@ -71,10 +77,14 @@
     if (!state.draftEntries.length) {
       state.draftSplit = null;
     }
-    localStorage.setItem(
-      STORAGE_DRAFT,
-      JSON.stringify({ split: state.draftSplit, entries: state.draftEntries })
-    );
+    try {
+      localStorage.setItem(
+        STORAGE_DRAFT,
+        JSON.stringify({ split: state.draftSplit, entries: state.draftEntries })
+      );
+    } catch {
+      showToast('Storage unavailable');
+    }
   }
 
   function showToast(msg) {
@@ -86,6 +96,11 @@
   }
 
   function animateNumeric(el, fromVal, toVal, decimals, suffix) {
+    const prevFrame = numericAnimFrames.get(el);
+    if (prevFrame) {
+      cancelAnimationFrame(prevFrame);
+      numericAnimFrames.delete(el);
+    }
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || fromVal === toVal) {
       el.textContent = `${toVal.toFixed(decimals)}${suffix || ''}`;
       return;
@@ -97,9 +112,13 @@
       const eased = 1 - Math.pow(1 - t, 3);
       const val = fromVal + (toVal - fromVal) * eased;
       el.textContent = `${val.toFixed(decimals)}${suffix || ''}`;
-      if (t < 1) requestAnimationFrame(step);
+      if (t < 1) {
+        numericAnimFrames.set(el, requestAnimationFrame(step));
+      } else {
+        numericAnimFrames.delete(el);
+      }
     }
-    requestAnimationFrame(step);
+    numericAnimFrames.set(el, requestAnimationFrame(step));
   }
 
   function animateInputValue(input, targetVal, decimals) {
@@ -160,7 +179,7 @@
   function daysBetween(isoA, isoB) {
     const a = new Date(isoA + 'T00:00:00');
     const b = new Date(isoB + 'T00:00:00');
-    return Math.max(0, Math.round((b - a) / 86400000));
+    return Math.round((b - a) / 86400000);
   }
 
   // Navigation
@@ -187,8 +206,8 @@
     document.getElementById('hero-split-title').textContent = plan.meta.short;
     document.getElementById('hero-rule-text').textContent = plan.meta.ruleNote;
 
-    const sorted = [...state.sessions].sort((a, b) => b.date.localeCompare(a.date));
-    const lastOverall = sorted[0];
+    const sorted = [...state.sessions].sort((a, b) => a.date.localeCompare(b.date));
+    const lastOverall = [...sorted].reverse().find((s) => daysBetween(s.date, today) >= 0);
     const daysPill = document.getElementById('hero-days-pill');
     if (!lastOverall) {
       daysPill.textContent = 'No logs yet';
@@ -288,7 +307,15 @@
   }
 
   function addSetToDraft(key, name, w, r, note) {
-    if (!state.draftEntries.length) {
+    if (state.draftEntries.length > 0 && state.draftSplit && state.draftSplit !== state.selectedSplit) {
+      const currentName = SPLIT_META[state.draftSplit]?.short || state.draftSplit;
+      const nextName = SPLIT_META[state.selectedSplit]?.short || state.selectedSplit;
+      if (!confirm(`Replace existing ${currentName} draft with ${nextName}?`)) {
+        return false;
+      }
+      state.draftEntries = [];
+      state.draftSplit = state.selectedSplit;
+    } else if (!state.draftEntries.length) {
       state.draftSplit = state.selectedSplit;
     }
     let entry = state.draftEntries.find((e) => e.key === key);
@@ -306,6 +333,7 @@
     }
     saveDraft();
     renderDraftSets();
+    return true;
   }
 
   function renderDraftSets() {
@@ -400,7 +428,10 @@
   function renderProgress() {
     const sorted = [...state.sessions].sort((a, b) => a.date.localeCompare(b.date));
     const today = todayISO();
-    const weekCount = sorted.filter((s) => daysBetween(s.date, today) <= 7).length;
+    const weekCount = sorted.filter((s) => {
+      const d = daysBetween(s.date, today);
+      return d >= 0 && d < 7;
+    }).length;
     const weekEl = document.getElementById('kpi-sessions-week');
     animateNumeric(weekEl, parseFloat(weekEl.textContent) || 0, weekCount, 0, '');
 
@@ -551,6 +582,11 @@
     const padX = 12;
     const padY = 16;
 
+    if (chartAnimFrame !== null) {
+      cancelAnimationFrame(chartAnimFrame);
+      chartAnimFrame = null;
+    }
+
     if (!series.length) {
       lineEl.setAttribute('d', '');
       areaEl.setAttribute('d', '');
@@ -624,13 +660,14 @@
       stemEl.setAttribute('y1', curPeak.y.toFixed(2));
 
       if (t < 1) {
-        requestAnimationFrame(frame);
+        chartAnimFrame = requestAnimationFrame(frame);
       } else {
+        chartAnimFrame = null;
         state.currentPoints = targetPoints;
       }
     }
 
-    requestAnimationFrame(frame);
+    chartAnimFrame = requestAnimationFrame(frame);
   }
 
   // Event Wiring
@@ -726,7 +763,7 @@
       return;
     }
 
-    addSetToDraft(key, name, roundWeight(w), r, state.selectedNoteTag);
+    if (!addSetToDraft(key, name, roundWeight(w), r, state.selectedNoteTag)) return;
     showToast(`Logged: ${roundWeight(w)}×${r}`);
     if (!state.restTimer.running) toggleRestTimer();
   });
@@ -741,9 +778,15 @@
     const select = document.getElementById('log-exercise-select');
     const key = select.value;
     const name = select.options[select.selectedIndex].textContent;
-    sets.forEach((s) => addSetToDraft(key, name, s.w, s.r, state.selectedNoteTag));
-    input.value = '';
-    showToast(`Added ${sets.length} sets`);
+    let added = 0;
+    for (const s of sets) {
+      if (!addSetToDraft(key, name, s.w, s.r, state.selectedNoteTag)) break;
+      added++;
+    }
+    if (added > 0) {
+      input.value = '';
+      showToast(`Added ${added} sets`);
+    }
   });
 
   document.getElementById('rest-timer-pill').addEventListener('click', toggleRestTimer);

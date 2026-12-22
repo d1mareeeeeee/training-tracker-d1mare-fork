@@ -4,6 +4,7 @@ struct ProgressViewScreen: View {
     let sessions: [WorkoutSession]
     let palette: ThemePalette
     let style: DesignStyle
+    var todayKey: String = WorkoutDate.isoString()
     let onQuickLog: () -> Void
     let onEditSession: (WorkoutSession) -> Void
 
@@ -11,23 +12,28 @@ struct ProgressViewScreen: View {
         sessions.chronological
     }
 
+    private var volumeSessions: [WorkoutSession] {
+        let past = sorted.filter { WorkoutDate.daysSince($0.date) != nil }
+        let nonZero = past.filter { $0.totalVolumeKg > 0 }
+        return nonZero.isEmpty ? past : nonZero
+    }
+
     private var lastVolumeTons: String {
-        guard let last = sorted.last else { return "0.0" }
+        guard let last = volumeSessions.last else { return "0.0" }
         return String(format: "%.1f", last.totalVolumeKg / 1000.0)
     }
 
     private var volumeDelta: String {
-        guard sorted.count >= 2 else { return "—" }
-        let last = sorted[sorted.count - 1].totalVolumeKg
-        let prev = sorted[sorted.count - 2].totalVolumeKg
+        guard volumeSessions.count >= 2 else { return "—" }
+        let last = volumeSessions[volumeSessions.count - 1].totalVolumeKg
+        let prev = volumeSessions[volumeSessions.count - 2].totalVolumeKg
         guard prev > 0 else { return "—" }
         let pct = Int(((last - prev) / prev * 100).rounded())
         return "\(pct >= 0 ? "+" : "")\(pct)%"
     }
 
     private var daysRest: Int? {
-        guard let last = sorted.last else { return nil }
-        return WorkoutDate.daysSince(last.date)
+        sorted.reversed().compactMap { WorkoutDate.daysSince($0.date) }.first
     }
 
     private var sessionsThisWeek: Int {
@@ -76,8 +82,11 @@ struct ProgressViewScreen: View {
                         value: "\(sessionsThisWeek)",
                         unit: "",
                         delta: weeklyDeltaLabel,
-                        colors: [Color(red: 0.95, green: 0.52, blue: 0.72), Color(red: 0.45, green: 0.68, blue: 0.54)],
-                        style: style
+                        colors: palette.isMonochrome
+                            ? [Color(white: 0.78), Color(white: 0.36)]
+                            : [Color(red: 0.95, green: 0.52, blue: 0.72), Color(red: 0.45, green: 0.68, blue: 0.54)],
+                        style: style,
+                        isMonochrome: palette.isMonochrome
                     )
 
                     LuminousMetricPill(
@@ -86,7 +95,8 @@ struct ProgressViewScreen: View {
                         unit: "т",
                         delta: volumeDelta,
                         colors: [palette.primaryGlow, palette.tertiaryGlow],
-                        style: style
+                        style: style,
+                        isMonochrome: palette.isMonochrome
                     )
 
                     LuminousMetricPill(
@@ -94,8 +104,11 @@ struct ProgressViewScreen: View {
                         value: daysRest.map(String.init) ?? "—",
                         unit: daysRest == nil ? "" : "дн.",
                         delta: daysRest == nil ? "Нет зап." : (daysRest == 0 ? "Сегодня" : "Готов"),
-                        colors: [palette.secondaryGlow, Color(red: 0.96, green: 0.74, blue: 0.38)],
-                        style: style
+                        colors: palette.isMonochrome
+                            ? [palette.secondaryGlow, Color(white: 0.28)]
+                            : [palette.secondaryGlow, Color(red: 0.96, green: 0.74, blue: 0.38)],
+                        style: style,
+                        isMonochrome: palette.isMonochrome
                     )
 
                     quickLogCapsuleButton
@@ -132,7 +145,7 @@ struct ProgressViewScreen: View {
                     Capsule()
                         .fill(
                             LinearGradient(
-                                colors: [Color(red: 0.05, green: 0.06, blue: 0.09), palette.primaryGlow.opacity(0.76)],
+                                colors: [palette.isMonochrome ? Color(white: 0.05) : Color(red: 0.05, green: 0.06, blue: 0.09), palette.primaryGlow.opacity(0.76)],
                                 startPoint: .leading,
                                 endPoint: .trailing
                             )
@@ -153,7 +166,7 @@ struct ProgressViewScreen: View {
                     Capsule()
                         .fill(
                             LinearGradient(
-                                colors: [Color(red: 0.03, green: 0.04, blue: 0.06), palette.primaryGlow.opacity(0.24)],
+                                colors: [palette.isMonochrome ? Color(white: 0.03) : Color(red: 0.03, green: 0.04, blue: 0.06), palette.primaryGlow.opacity(0.24)],
                                 startPoint: .leading,
                                 endPoint: .trailing
                             )
@@ -176,8 +189,9 @@ struct ProgressViewScreen: View {
 
     @ViewBuilder
     private var liquidQuickLogBackground: some View {
-        let cyanRim = Color(red: 0.48, green: 0.90, blue: 1.0)
-        let roseRim = Color(red: 1.0, green: 0.56, blue: 0.78)
+        let cyanRim = palette.isMonochrome ? Color.white.opacity(0.75) : Color(red: 0.48, green: 0.90, blue: 1.0)
+        let roseRim = palette.isMonochrome ? Color(white: 0.48) : Color(red: 1.0, green: 0.56, blue: 0.78)
+        let baseDark = palette.isMonochrome ? Color(white: 0.05) : Color(red: 0.04, green: 0.07, blue: 0.14)
 
         if #available(iOS 26.0, *) {
             ZStack {
@@ -201,7 +215,7 @@ struct ProgressViewScreen: View {
                 Capsule()
                     .fill(
                         LinearGradient(
-                            colors: [Color(red: 0.04, green: 0.07, blue: 0.14).opacity(0.58), palette.primaryGlow.opacity(0.42)],
+                            colors: [baseDark.opacity(0.58), palette.primaryGlow.opacity(0.42)],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
@@ -296,6 +310,9 @@ struct ProgressViewScreen: View {
     private static func formatSets(_ sets: [WorkoutSet]) -> String {
         guard !sets.isEmpty else { return "—" }
         return sets.map { set in
+            if set.weight == 0 && set.reps == 0 && set.partialReps == 0 {
+                return set.rir.map { "— (RIR \(WorkoutStore.formatWeight($0)))" } ?? "—"
+            }
             let repsText = set.partialReps > 0 ? "\(set.reps):\(set.partialReps)" : "\(set.reps)"
             let weightText = set.weight > 0 ? WorkoutStore.formatWeight(set.weight) : "—"
             let rirText = set.rir.map { " (RIR \(WorkoutStore.formatWeight($0)))" } ?? ""
@@ -318,6 +335,7 @@ struct LuminousMetricPill: View {
     let delta: String
     let colors: [Color]
     let style: DesignStyle
+    var isMonochrome: Bool = false
 
     var body: some View {
         ZStack {
@@ -376,11 +394,16 @@ struct LuminousMetricPill: View {
 
     @ViewBuilder
     private var backgroundLayers: some View {
+        let baseLiquid = isMonochrome ? Color(white: 0.07) : Color(red: 0.03, green: 0.06, blue: 0.14)
+        let baseLiquidFallback = isMonochrome ? Color(white: 0.07) : Color(red: 0.04, green: 0.06, blue: 0.12)
+        let baseHydro = isMonochrome ? Color(white: 0.09) : Color(red: 0.06, green: 0.09, blue: 0.13)
+        let baseObsidian = isMonochrome ? Color(white: 0.05) : Color(red: 0.03, green: 0.04, blue: 0.06)
+
         switch style {
         case .liquidRefraction:
             if #available(iOS 26.0, *) {
                 Capsule()
-                    .fill(Color(red: 0.03, green: 0.06, blue: 0.14).opacity(0.12))
+                    .fill(baseLiquid.opacity(0.12))
                     .glassEffect(.clear.tint(colors[0].opacity(0.12)), in: .capsule)
                     .overlay(
                         Capsule()
@@ -396,7 +419,7 @@ struct LuminousMetricPill: View {
                     )
             } else {
                 Capsule()
-                    .fill(Color(red: 0.04, green: 0.06, blue: 0.12).opacity(0.46))
+                    .fill(baseLiquidFallback.opacity(0.46))
                 Capsule()
                     .fill(RadialGradient(colors: [colors[0].opacity(0.24), .clear], center: .topLeading, startRadius: 4, endRadius: 115))
                 Capsule()
@@ -404,14 +427,14 @@ struct LuminousMetricPill: View {
             }
         case .hydroflask:
             Capsule().fill(.ultraThinMaterial).opacity(0.72)
-            Capsule().fill(Color(red: 0.06, green: 0.09, blue: 0.13).opacity(0.44))
+            Capsule().fill(baseHydro.opacity(0.44))
             Capsule()
                 .fill(RadialGradient(colors: [colors[0].opacity(0.62), .clear], center: .topLeading, startRadius: 4, endRadius: 120))
             Capsule()
                 .fill(RadialGradient(colors: [colors[1].opacity(0.52), .clear], center: .bottomTrailing, startRadius: 4, endRadius: 110))
         case .obsidianLens:
             Capsule()
-                .fill(Color(red: 0.03, green: 0.04, blue: 0.06).opacity(0.92))
+                .fill(baseObsidian.opacity(0.92))
             Capsule()
                 .fill(
                     LinearGradient(
@@ -424,8 +447,8 @@ struct LuminousMetricPill: View {
     }
 
     private var prismaticRimLayers: some View {
-        let cyanRim = Color(red: 0.48, green: 0.90, blue: 1.0)
-        let roseRim = Color(red: 1.0, green: 0.56, blue: 0.78)
+        let cyanRim = isMonochrome ? Color.white.opacity(0.75) : Color(red: 0.48, green: 0.90, blue: 1.0)
+        let roseRim = isMonochrome ? Color(white: 0.45) : Color(red: 1.0, green: 0.56, blue: 0.78)
 
         return ZStack {
             Capsule()
@@ -484,31 +507,35 @@ struct VolumeCurveCard: View {
     private let weekLetters = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]
 
     private var todayWeekdayIndex: Int {
-        let wd = Calendar.current.component(.weekday, from: Date())
-        return (wd + 5) % 7
+        WorkoutDate.weekdayIndex()
     }
 
     private var recentWorkoutWeekdayIndices: Set<Int> {
-        let cal = Calendar.current
         var result: Set<Int> = []
         for session in sessions {
             guard let date = WorkoutDate.parseISO(session.date),
                   let diff = WorkoutDate.daysSince(session.date),
                   diff >= 0 && diff < 7 else { continue }
-            let wd = cal.component(.weekday, from: date)
-            result.insert((wd + 5) % 7)
+            result.insert(WorkoutDate.weekdayIndex(from: date))
         }
         return result
     }
 
+    private var curveSessions: [WorkoutSession] {
+        let past = sessions.filter { WorkoutDate.daysSince($0.date) != nil }
+        let nonZero = past.filter { $0.totalVolumeKg > 0 }
+        return nonZero.isEmpty ? past : nonZero
+    }
+
     var body: some View {
-        let values = sessions.map { $0.totalVolumeKg }
+        let plotted = curveSessions
+        let values = plotted.map { $0.totalVolumeKg }
         let maxVal = values.max() ?? 1
         let minVal = values.min() ?? 0
         let rawSpan = maxVal - minVal
         let peakIdx = values.firstIndex(of: maxVal) ?? max(0, values.count - 1)
-        let activeIdx = (selectedIndex != nil && sessions.indices.contains(selectedIndex!)) ? selectedIndex! : peakIdx
-        let activeSession = sessions.indices.contains(activeIdx) ? sessions[activeIdx] : nil
+        let activeIdx = (selectedIndex != nil && plotted.indices.contains(selectedIndex!)) ? selectedIndex! : peakIdx
+        let activeSession = plotted.indices.contains(activeIdx) ? plotted[activeIdx] : nil
 
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center) {
@@ -619,17 +646,18 @@ struct VolumeCurveCard: View {
                     }
                 }
                 .contentShape(Rectangle())
+                .simultaneousGesture(
+                    SpatialTapGesture()
+                        .onEnded { value in
+                            selectNearest(atX: value.location.x, in: pts)
+                        }
+                )
                 .gesture(
-                    DragGesture(minimumDistance: 0)
+                    LongPressGesture(minimumDuration: 0.18)
+                        .sequenced(before: DragGesture(minimumDistance: 0))
                         .onChanged { value in
-                            guard !pts.isEmpty else { return }
-                            let nearest = pts.enumerated().min(by: {
-                                abs($0.element.x - value.location.x) < abs($1.element.x - value.location.x)
-                            })?.offset
-                            if let nearest, nearest != selectedIndex {
-                                withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
-                                    selectedIndex = nearest
-                                }
+                            if case .second(true, let drag?) = value {
+                                selectNearest(atX: drag.location.x, in: pts)
                             }
                         }
                 )
@@ -656,10 +684,10 @@ struct VolumeCurveCard: View {
                 }
             }
 
-            if !sessions.isEmpty {
+            if !plotted.isEmpty {
                 HStack {
                     Spacer()
-                    Text(dateRangeLabel)
+                    Text(dateRangeLabel(for: plotted))
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.white.opacity(0.65))
                     Spacer()
@@ -679,9 +707,21 @@ struct VolumeCurveCard: View {
         .onChange(of: sessions) { _, _ in selectedIndex = nil }
     }
 
-    private var dateRangeLabel: String {
-        guard let first = sessions.first?.date else { return "" }
-        guard let last = sessions.last?.date, sessions.count > 1, first != last else {
+    private func selectNearest(atX locationX: CGFloat, in pts: [CGPoint]) {
+        guard !pts.isEmpty else { return }
+        let nearest = pts.enumerated().min(by: {
+            abs($0.element.x - locationX) < abs($1.element.x - locationX)
+        })?.offset
+        if let nearest, nearest != selectedIndex {
+            withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
+                selectedIndex = nearest
+            }
+        }
+    }
+
+    private func dateRangeLabel(for items: [WorkoutSession]) -> String {
+        guard let first = items.first?.date else { return "" }
+        guard let last = items.last?.date, items.count > 1, first != last else {
             return shortDateDot(first)
         }
         return "\(shortDateDot(first)) – \(shortDateDot(last))"

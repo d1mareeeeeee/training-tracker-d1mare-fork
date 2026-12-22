@@ -53,8 +53,8 @@
   function getLastSessionForSplit(sessions, split) {
     const matches = sessions
       .filter((s) => s.split === split)
-      .sort((a, b) => b.date.localeCompare(a.date));
-    return matches[0] || null;
+      .sort((a, b) => a.date.localeCompare(b.date));
+    return matches[matches.length - 1] || null;
   }
 
   function roundWeight(val) {
@@ -150,7 +150,8 @@
     const sets = [];
     let currentWeight = null;
 
-    for (const tok of tokens) {
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
       const lower = tok.toLowerCase();
       if (lower.includes('x') || lower.includes('*')) {
         const parts = lower.replace('*', 'x').split('x');
@@ -167,16 +168,17 @@
       const num = parseFloat(tok);
       if (Number.isNaN(num) || num < 0) continue;
 
+      const lastReps = sets.length > 0 ? sets[sets.length - 1].r : 0;
+      const hasNext = i + 1 < tokens.length;
       if (currentWeight === null) {
         currentWeight = num;
       } else if (
         tok.includes('.') ||
         num > 30 ||
-        (num >= 20 &&
-          sets.length > 0 &&
-          currentWeight >= 20 &&
-          num !== sets[sets.length - 1].r &&
-          Math.abs(num - currentWeight) <= 20)
+        (sets.length > 0 && hasNext && (
+          (num >= 20 && num > lastReps) ||
+          (num >= 12 && currentWeight >= 12 && num >= lastReps + 4 && Math.abs(num - currentWeight) <= 10)
+        ))
       ) {
         currentWeight = num;
       } else {

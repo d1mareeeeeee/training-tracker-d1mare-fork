@@ -5,6 +5,7 @@ struct TodayView: View {
     let hasDraft: Bool
     let palette: ThemePalette
     let style: DesignStyle
+    var todayKey: String = WorkoutDate.isoString()
     let onNewSession: () -> Void
     let onEditSession: (WorkoutSession) -> Void
     private var sortedSessions: [WorkoutSession] {
@@ -12,8 +13,7 @@ struct TodayView: View {
     }
 
     private var daysSinceLast: Int? {
-        guard let last = sortedSessions.first else { return nil }
-        return WorkoutDate.daysSince(last.date)
+        sortedSessions.compactMap { WorkoutDate.daysSince($0.date) }.first
     }
 
     var body: some View {

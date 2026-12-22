@@ -65,7 +65,7 @@ struct SettingsView: View {
         .padding(20)
         .background(GlassCardSurface(cornerRadius: 30, palette: palette, style: designStyle,
                                      accentTop: palette.primaryGlow, accentBottom: palette.secondaryGlow))
-        .fileExporter(isPresented: $exporting, document: document, contentType: .json, defaultFilename: "\(WorkoutDate.isoString()).workouts.json") { result in
+        .fileExporter(isPresented: $exporting, document: document, contentType: .json, defaultFilename: "\(WorkoutDate.isoString()).workouts") { result in
             document = nil
             if case .failure(let error) = result { message = error.localizedDescription }
         }
@@ -82,11 +82,16 @@ struct SettingsView: View {
             Button("Отмена", role: .cancel) { pending = nil }
             Button("Заменить", role: .destructive) { apply(.replace) }
         } message: {
-            Text("Тренировки, черновик, упражнения, группы мышц и места будут заменены данными из файла. Отменить это действие нельзя.")
+            Text("Тренировки, черновик, планы, упражнения, группы мышц и места будут заменены данными из файла. Отменить это действие нельзя.")
         }
         .alert("Управление данными", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
             Button("ОК", role: .cancel) {}
         } message: { Text(message ?? "") }
+        .onChange(of: chooseMode) { _, isPresented in
+            if !isPresented && !confirmReplace {
+                pending = nil
+            }
+        }
     }
 
     private func apply(_ mode: WorkoutStore.ImportMode) {
@@ -173,7 +178,9 @@ struct SettingsView: View {
                 shape
                     .fill(
                         LinearGradient(
-                            colors: [Color(red: 0.05, green: 0.09, blue: 0.18), Color(red: 0.02, green: 0.03, blue: 0.07)],
+                            colors: palette.isMonochrome
+                                ? [Color(white: 0.09), Color(white: 0.02)]
+                                : [Color(red: 0.05, green: 0.09, blue: 0.18), Color(red: 0.02, green: 0.03, blue: 0.07)],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
@@ -194,7 +201,7 @@ struct SettingsView: View {
         case .hydroflask:
             ZStack {
                 shape
-                    .fill(Color(red: 0.07, green: 0.11, blue: 0.16))
+                    .fill(palette.isMonochrome ? Color(white: 0.10) : Color(red: 0.07, green: 0.11, blue: 0.16))
                 shape
                     .fill(RadialGradient(colors: [palette.primaryGlow.opacity(0.45), .clear], center: .topLeading, startRadius: 1, endRadius: 24))
                 shape
@@ -206,7 +213,7 @@ struct SettingsView: View {
         case .obsidianLens:
             ZStack {
                 shape
-                    .fill(Color(red: 0.02, green: 0.03, blue: 0.04))
+                    .fill(palette.isMonochrome ? Color(white: 0.03) : Color(red: 0.02, green: 0.03, blue: 0.04))
                 shape
                     .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.9)
                 Circle()
@@ -239,16 +246,22 @@ struct SettingsView: View {
                                 Circle()
                                     .fill(
                                         LinearGradient(
-                                            colors: [item.primaryGlow, item.secondaryGlow],
+                                            colors: item.isMonochrome
+                                                ? [Color(white: 0.96), Color(white: 0.48)]
+                                                : [item.primaryGlow, item.secondaryGlow],
                                             startPoint: .topLeading,
                                             endPoint: .bottomTrailing
                                         )
+                                    )
+                                    .overlay(
+                                        Circle()
+                                            .stroke(Color.white.opacity(item.isMonochrome ? 0.40 : 0.0), lineWidth: 0.8)
                                     )
                                     .frame(width: 24, height: 24)
                                 if selected {
                                     Image(systemName: "checkmark")
                                         .font(.caption2.bold())
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(item.isMonochrome ? .black : .white)
                                 }
                             }
                             Text(item.title)

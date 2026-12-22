@@ -17,19 +17,22 @@ enum ProgressPeriod: Int, CaseIterable, Identifiable {
     }
 
     var startDate: Date {
-        let cal = Calendar.current
-        let start = cal.date(byAdding: .month, value: -rawValue, to: Date()) ?? Date()
-        return cal.startOfDay(for: start)
+        WorkoutDate.startOfPeriod(monthsBack: rawValue)
     }
 }
 
-/// One point per workout: the heaviest set of the chosen exercise that day.
+/// One point per workout: the heaviest set (or highest reps for bodyweight) of the chosen exercise that day.
 private struct ExercisePoint: Identifiable {
     let id: String
     let date: Date
     let weight: Double
     let reps: Int
+    let partialReps: Int
     let unit: String
+
+    var repsText: String {
+        partialReps > 0 ? "\(reps):\(partialReps)" : "\(reps)"
+    }
 }
 
 struct ExerciseProgressCard: View {
@@ -41,16 +44,29 @@ struct ExerciseProgressCard: View {
     @State private var period: ProgressPeriod = .month3
     @State private var selectedPoint: ExercisePoint?
 
-    /// Exercises that appear in at least one workout, most recently trained first.
+    /// Exercises that appear in at least one workout with non-empty sets, most recently trained first.
     private var exercises: [(key: String, name: String)] {
         var seen = Set<String>()
-        var result: [(key: String, name: String)] = []
+        var raw: [(key: String, name: String, unit: String)] = []
         for session in sessions.reverseChronological {
-            for entry in session.entries where !entry.sets.isEmpty && seen.insert(entry.key).inserted {
-                result.append((entry.key, entry.displayName))
+            for entry in session.entries where Self.hasLoggedSet(entry) && seen.insert(entry.key).inserted {
+                raw.append((entry.key, entry.displayName, entry.unit))
             }
         }
-        return result
+        var nameCounts: [String: Int] = [:]
+        for item in raw {
+            nameCounts[item.name, default: 0] += 1
+        }
+        return raw.map { item in
+            if (nameCounts[item.name] ?? 0) > 1 {
+                return (item.key, "\(item.name) (\(item.unit))")
+            }
+            return (item.key, item.name)
+        }
+    }
+
+    private static func hasLoggedSet(_ entry: WorkoutEntry) -> Bool {
+        entry.sets.contains { $0.weight > 0 || $0.reps > 0 || $0.partialReps > 0 }
     }
 
     private var activeKey: String {
@@ -61,39 +77,75 @@ struct ExerciseProgressCard: View {
         exercises.first(where: { $0.key == activeKey })?.name ?? "Выбери упражнение"
     }
 
+    private var isWeightedExercise: Bool {
+        sessions.contains { session in
+            session.entries.contains { entry in
+                entry.key == activeKey && entry.sets.contains { $0.weight > 0 }
+            }
+        }
+    }
+
     private var displayUnit: String {
+        let weighted = isWeightedExercise
         for session in sessions.reverseChronological {
-            if let entry = session.entries.first(where: { $0.key == activeKey && !$0.sets.isEmpty }) {
+            if let entry = session.entries.first(where: {
+                $0.key == activeKey && (weighted ? $0.sets.contains { $0.weight > 0 } : Self.hasLoggedSet($0))
+            }) {
                 return entry.unit
             }
         }
         return WeightUnit.kg
     }
 
-    private var pointData: (points: [ExercisePoint], converted: Bool) {
+    private var pointData: (points: [ExercisePoint], converted: Bool, isWeighted: Bool) {
         let targetUnit = displayUnit
         let from = period.startDate
+        let weighted = isWeightedExercise
         var converted = false
         var bestByDate: [String: ExercisePoint] = [:]
 
         for session in sessions.chronological {
             guard let date = WorkoutDate.parseISO(session.date), date >= from,
-                  let entry = session.entries.first(where: { $0.key == activeKey }),
-                  !entry.sets.isEmpty else {
+                  let entry = session.entries.first(where: { $0.key == activeKey }) else {
                 continue
             }
-            if entry.unit != targetUnit {
+            let eligibleSets = entry.sets.filter { set in
+                weighted ? set.weight > 0 : (set.reps > 0 || set.partialReps > 0)
+            }
+            guard !eligibleSets.isEmpty else { continue }
+            if weighted && entry.unit != targetUnit {
                 converted = true
             }
-            guard let top = entry.sets.max(by: {
-                (WeightUnit.convert($0.weight, from: entry.unit, to: targetUnit), $0.reps)
-                    < (WeightUnit.convert($1.weight, from: entry.unit, to: targetUnit), $1.reps)
-            }) else { continue }
-            let weight = WeightUnit.convert(top.weight, from: entry.unit, to: targetUnit)
-            let candidate = ExercisePoint(id: session.id, date: date, weight: weight, reps: top.reps, unit: targetUnit)
+            let topSet: WorkoutSet?
+            if weighted {
+                topSet = eligibleSets.max {
+                    (WeightUnit.convert($0.weight, from: entry.unit, to: targetUnit), $0.reps, $0.partialReps)
+                        < (WeightUnit.convert($1.weight, from: entry.unit, to: targetUnit), $1.reps, $1.partialReps)
+                }
+            } else {
+                topSet = eligibleSets.max {
+                    ($0.reps, $0.partialReps) < ($1.reps, $1.partialReps)
+                }
+            }
+            guard let top = topSet else { continue }
+            let weight = weighted ? WeightUnit.convert(top.weight, from: entry.unit, to: targetUnit) : 0
+            let candidate = ExercisePoint(
+                id: session.id,
+                date: date,
+                weight: weight,
+                reps: top.reps,
+                partialReps: top.partialReps,
+                unit: targetUnit
+            )
             if let existing = bestByDate[session.date] {
-                if (candidate.weight, candidate.reps) >= (existing.weight, existing.reps) {
-                    bestByDate[session.date] = candidate
+                if weighted {
+                    if (candidate.weight, candidate.reps, candidate.partialReps) >= (existing.weight, existing.reps, existing.partialReps) {
+                        bestByDate[session.date] = candidate
+                    }
+                } else {
+                    if (candidate.reps, candidate.partialReps) >= (existing.reps, existing.partialReps) {
+                        bestByDate[session.date] = candidate
+                    }
                 }
             } else {
                 bestByDate[session.date] = candidate
@@ -101,7 +153,7 @@ struct ExerciseProgressCard: View {
         }
 
         let sortedPoints = bestByDate.values.sorted { $0.date < $1.date }
-        return (sortedPoints, converted)
+        return (sortedPoints, converted, weighted)
     }
 
     var body: some View {
@@ -114,7 +166,7 @@ struct ExerciseProgressCard: View {
                     .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(.white)
                 Spacer()
-                if result.converted && !pts.isEmpty {
+                if result.isWeighted && result.converted && !pts.isEmpty {
                     Text("в \(displayUnit)")
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(.white.opacity(0.55))
@@ -135,7 +187,7 @@ struct ExerciseProgressCard: View {
                 }
                 .pickerStyle(.segmented)
 
-                summary(pts)
+                summary(pts, isWeighted: result.isWeighted)
 
                 if pts.isEmpty {
                     Text("Нет записей за этот период.")
@@ -143,7 +195,7 @@ struct ExerciseProgressCard: View {
                         .foregroundStyle(.white.opacity(0.6))
                         .frame(maxWidth: .infinity, minHeight: 160)
                 } else {
-                    chart(pts)
+                    chart(pts, isWeighted: result.isWeighted)
                 }
             }
         }
@@ -188,38 +240,53 @@ struct ExerciseProgressCard: View {
     }
 
     @ViewBuilder
-    private func summary(_ pts: [ExercisePoint]) -> some View {
+    private func summary(_ pts: [ExercisePoint], isWeighted: Bool) -> some View {
         if let shown = selectedPoint ?? pts.last {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("\(WorkoutStore.formatWeight(shown.weight)) \(shown.unit) × \(shown.reps)")
-                    .font(.system(size: 22, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(.white)
+                if isWeighted {
+                    Text("\(WorkoutStore.formatWeight(shown.weight)) \(shown.unit) × \(shown.repsText)")
+                        .font(.system(size: 22, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(.white)
+                } else {
+                    Text("\(shown.repsText) повт.")
+                        .font(.system(size: 22, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(.white)
+                }
                 Text(WorkoutDate.shortMonthDay(shown.date))
                     .font(.caption)
                     .foregroundStyle(.white.opacity(0.6))
                 Spacer()
                 if selectedPoint == nil, let first = pts.first, pts.count > 1 {
-                    let delta = shown.weight - first.weight
-                    Text("\(delta >= 0 ? "+" : "−")\(WorkoutStore.formatWeight(abs(delta))) \(shown.unit)")
-                        .font(.caption.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(delta >= 0 ? palette.primaryGlow : palette.secondaryGlow)
+                    if isWeighted {
+                        let delta = shown.weight - first.weight
+                        Text("\(delta >= 0 ? "+" : "−")\(WorkoutStore.formatWeight(abs(delta))) \(shown.unit)")
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(delta >= 0 ? palette.primaryGlow : palette.secondaryGlow)
+                    } else {
+                        let delta = shown.reps - first.reps
+                        Text("\(delta >= 0 ? "+" : "−")\(abs(delta)) повт.")
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(delta >= 0 ? palette.primaryGlow : palette.secondaryGlow)
+                    }
                 }
             }
         }
     }
 
-    private func chart(_ pts: [ExercisePoint]) -> some View {
-        let weights = pts.map(\.weight)
-        let lo = weights.min() ?? 0
-        let hi = weights.max() ?? 0
-        let pad = max(2.5, (hi - lo) * 0.15)
+    private func chart(_ pts: [ExercisePoint], isWeighted: Bool) -> some View {
+        let values = pts.map { isWeighted ? $0.weight : Double($0.reps) }
+        let lo = values.min() ?? 0
+        let hi = values.max() ?? 0
+        let pad = isWeighted ? max(2.5, (hi - lo) * 0.15) : max(1.0, (hi - lo) * 0.15)
 
         return Chart {
             ForEach(pts) { p in
-                LineMark(x: .value("Дата", p.date), y: .value("Вес", p.weight))
+                let yVal = isWeighted ? p.weight : Double(p.reps)
+                let yLabel = isWeighted ? "Вес" : "Повт."
+                LineMark(x: .value("Дата", p.date), y: .value(yLabel, yVal))
                     .foregroundStyle(palette.primaryGlow)
                     .interpolationMethod(.monotone)
-                PointMark(x: .value("Дата", p.date), y: .value("Вес", p.weight))
+                PointMark(x: .value("Дата", p.date), y: .value(yLabel, yVal))
                     .foregroundStyle(p.id == selectedPoint?.id ? Color.white : palette.primaryGlow)
                     .symbolSize(p.id == selectedPoint?.id ? 90 : 36)
             }
@@ -247,19 +314,32 @@ struct ExerciseProgressCard: View {
         .chartOverlay { proxy in
             GeometryReader { geo in
                 Rectangle().fill(.clear).contentShape(Rectangle())
+                    .simultaneousGesture(
+                        SpatialTapGesture()
+                            .onEnded { value in
+                                selectPoint(atX: value.location.x, proxy: proxy, geo: geo, pts: pts)
+                            }
+                    )
                     .gesture(
-                        DragGesture(minimumDistance: 0)
+                        LongPressGesture(minimumDuration: 0.18)
+                            .sequenced(before: DragGesture(minimumDistance: 0))
                             .onChanged { value in
-                                guard let plotFrame = proxy.plotFrame else { return }
-                                let x = value.location.x - geo[plotFrame].origin.x
-                                guard let date: Date = proxy.value(atX: x) else { return }
-                                selectedPoint = pts.min {
-                                    abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date))
+                                if case .second(true, let drag?) = value {
+                                    selectPoint(atX: drag.location.x, proxy: proxy, geo: geo, pts: pts)
                                 }
                             }
                     )
             }
         }
         .frame(height: 180)
+    }
+
+    private func selectPoint(atX locationX: CGFloat, proxy: ChartProxy, geo: GeometryProxy, pts: [ExercisePoint]) {
+        guard let plotFrame = proxy.plotFrame else { return }
+        let x = locationX - geo[plotFrame].origin.x
+        guard let date: Date = proxy.value(atX: x) else { return }
+        selectedPoint = pts.min {
+            abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date))
+        }
     }
 }

@@ -17,6 +17,7 @@
 		A1B2C3D40000000000000114 /* LiquidGlassKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000104 /* LiquidGlassKit.swift */; };
 		A1B2C3D40000000000000116 /* TodayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000106 /* TodayView.swift */; };
 		A1B2C3D40000000000000190 /* FreeSessionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000180 /* FreeSessionView.swift */; };
+		A1B2C3D40000000000000193 /* PlansView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000183 /* PlansView.swift */; };
 		A1B2C3D40000000000000191 /* ExercisesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000181 /* ExercisesView.swift */; };
 		A1B2C3D40000000000000192 /* ExerciseProgressCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000182 /* ExerciseProgressCard.swift */; };
 		A1B2C3D40000000000000118 /* ProgressViewScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000108 /* ProgressViewScreen.swift */; };
@@ -63,6 +64,7 @@
 		A1B2C3D40000000000000104 /* LiquidGlassKit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiquidGlassKit.swift; sourceTree = "<group>"; };
 		A1B2C3D40000000000000106 /* TodayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayView.swift; sourceTree = "<group>"; };
 		A1B2C3D40000000000000180 /* FreeSessionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FreeSessionView.swift; sourceTree = "<group>"; };
+		A1B2C3D40000000000000183 /* PlansView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlansView.swift; sourceTree = "<group>"; };
 		A1B2C3D40000000000000181 /* ExercisesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExercisesView.swift; sourceTree = "<group>"; };
 		A1B2C3D40000000000000182 /* ExerciseProgressCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExerciseProgressCard.swift; sourceTree = "<group>"; };
 		A1B2C3D40000000000000108 /* ProgressViewScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProgressViewScreen.swift; sourceTree = "<group>"; };
@@ -125,6 +127,7 @@
 				A1B2C3D40000000000000008 /* TrainingTrackerApp.swift */,
 				A1B2C3D40000000000000104 /* LiquidGlassKit.swift */,
 				A1B2C3D40000000000000106 /* TodayView.swift */,
+				A1B2C3D40000000000000183 /* PlansView.swift */,
 				A1B2C3D40000000000000180 /* FreeSessionView.swift */,
 				A1B2C3D40000000000000181 /* ExercisesView.swift */,
 				A1B2C3D40000000000000182 /* ExerciseProgressCard.swift */,
@@ -274,6 +277,7 @@
 				A1B2C3D40000000000000002 /* WorkoutModels.swift in Sources */,
 				A1B2C3D40000000000000114 /* LiquidGlassKit.swift in Sources */,
 				A1B2C3D40000000000000116 /* TodayView.swift in Sources */,
+				A1B2C3D40000000000000193 /* PlansView.swift in Sources */,
 				A1B2C3D40000000000000190 /* FreeSessionView.swift in Sources */,
 				A1B2C3D40000000000000191 /* ExercisesView.swift in Sources */,
 				A1B2C3D40000000000000192 /* ExerciseProgressCard.swift in Sources */,

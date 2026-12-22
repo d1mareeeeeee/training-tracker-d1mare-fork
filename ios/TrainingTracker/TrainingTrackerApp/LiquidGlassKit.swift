@@ -2,13 +2,15 @@ import SwiftUI
 
 enum AppTab: Int, CaseIterable {
     case today = 0
-    case exercises = 1
-    case progress = 2
-    case settings = 3
+    case plans = 1
+    case exercises = 2
+    case progress = 3
+    case settings = 4
 
     var title: String {
         switch self {
         case .today: return "Главная"
+        case .plans: return "Планы"
         case .exercises: return "Упражнения"
         case .progress: return "Прогресс"
         case .settings: return "Настройки"
@@ -18,6 +20,7 @@ enum AppTab: Int, CaseIterable {
     var icon: String {
         switch self {
         case .today: return "sparkles"
+        case .plans: return "calendar"
         case .exercises: return "dumbbell"
         case .progress: return "chart.xyaxis.line"
         case .settings: return "gearshape"
@@ -58,10 +61,12 @@ struct AtmosphericBackdrop: View {
     private var liquidRefractionStage: some View {
         ZStack {
             LinearGradient(
-                colors: [
-                    Color(red: 0.012, green: 0.030, blue: 0.082), // Deep crystalline cobalt #030815
-                    Color(red: 0.004, green: 0.010, blue: 0.032)  // #010308
-                ],
+                colors: palette.isMonochrome
+                    ? [Color(white: 0.06), Color.black]
+                    : [
+                        Color(red: 0.012, green: 0.030, blue: 0.082), // Deep crystalline cobalt #030815
+                        Color(red: 0.004, green: 0.010, blue: 0.032)  // #010308
+                    ],
                 startPoint: .top,
                 endPoint: .bottom
             )
@@ -182,10 +187,12 @@ struct AtmosphericBackdrop: View {
     private var hydroflaskStage: some View {
         ZStack {
             LinearGradient(
-                colors: [
-                    Color(red: 0.035, green: 0.047, blue: 0.067), // Warm smoked charcoal #090C11
-                    Color(red: 0.015, green: 0.020, blue: 0.031)  // #040508
-                ],
+                colors: palette.isMonochrome
+                    ? [Color(white: 0.07), Color(white: 0.015)]
+                    : [
+                        Color(red: 0.035, green: 0.047, blue: 0.067), // Warm smoked charcoal #090C11
+                        Color(red: 0.015, green: 0.020, blue: 0.031)  // #040508
+                    ],
                 startPoint: .top,
                 endPoint: .bottom
             )
@@ -216,7 +223,7 @@ struct AtmosphericBackdrop: View {
 
     private var obsidianLensStage: some View {
         ZStack {
-            Color(red: 0.0078, green: 0.0118, blue: 0.0196) // #020305
+            palette.isMonochrome ? Color.black : Color(red: 0.0078, green: 0.0118, blue: 0.0196) // #020305
 
             Ellipse()
                 .fill(
@@ -241,6 +248,7 @@ struct AtmosphericBackdrop: View {
     private var primaryXOffset: CGFloat {
         switch activeTab {
         case .today: return -85
+        case .plans: return -55
         case .exercises: return -30
         case .progress: return -110
         case .settings: return -65
@@ -275,12 +283,13 @@ struct GlassCardSurface: View {
     @ViewBuilder
     private var liquidRefractionCard: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let baseTint = palette.isMonochrome ? Color(white: 0.08) : Color(red: 0.04, green: 0.08, blue: 0.16)
 
         if #available(iOS 26.0, *), useLiveGlass {
             ZStack {
                 shape
                     .fill(Color.clear)
-                    .glassEffect(.clear.tint(Color(red: 0.04, green: 0.08, blue: 0.16).opacity(0.18)), in: shape)
+                    .glassEffect(.clear.tint(baseTint.opacity(0.18)), in: shape)
 
                 chromaticRimOverlay(shape: shape)
             }
@@ -288,7 +297,7 @@ struct GlassCardSurface: View {
         } else {
             ZStack {
                 shape
-                    .fill(Color(red: 0.04, green: 0.08, blue: 0.16).opacity(useLiveGlass ? 0.48 : 0.46))
+                    .fill(baseTint.opacity(useLiveGlass ? 0.48 : 0.46))
 
                 chromaticRimOverlay(shape: shape)
             }
@@ -297,8 +306,8 @@ struct GlassCardSurface: View {
     }
 
     private func chromaticRimOverlay(shape: RoundedRectangle) -> some View {
-        let cyanRim = Color(red: 0.45, green: 0.94, blue: 1.0)
-        let roseRim = Color(red: 1.0, green: 0.52, blue: 0.82)
+        let cyanRim = palette.isMonochrome ? Color.white.opacity(0.82) : Color(red: 0.45, green: 0.94, blue: 1.0)
+        let roseRim = palette.isMonochrome ? Color(white: 0.50) : Color(red: 1.0, green: 0.52, blue: 0.82)
 
         return ZStack {
             // Subtle corner light without clouding the clear glass center
@@ -352,10 +361,11 @@ struct GlassCardSurface: View {
 
     private var hydroflaskCard: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let baseFill = palette.isMonochrome ? Color(white: 0.10) : Color(red: 0.06, green: 0.08, blue: 0.12)
 
         return ZStack {
             shape
-                .fill(Color(red: 0.06, green: 0.08, blue: 0.12).opacity(0.74))
+                .fill(baseFill.opacity(0.74))
             shape
                 .fill(.thinMaterial)
                 .opacity(0.42)
@@ -396,10 +406,11 @@ struct GlassCardSurface: View {
 
     private var obsidianLensCard: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let baseFill = palette.isMonochrome ? Color(white: 0.05) : Color(red: 0.04, green: 0.05, blue: 0.07)
 
         return ZStack {
             shape
-                .fill(Color(red: 0.04, green: 0.05, blue: 0.07).opacity(0.86))
+                .fill(baseFill.opacity(0.86))
             shape
                 .fill(
                     LinearGradient(
@@ -435,11 +446,12 @@ struct TopHeaderBar: View {
     let title: String
     let palette: ThemePalette
     let style: DesignStyle
+    var dateText: String = WorkoutDate.headerDate()
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(WorkoutDate.headerDate())
+                Text(dateText)
                     .font(.caption)
                     .foregroundStyle(.white.opacity(0.65))
                 Text(title)
@@ -481,11 +493,13 @@ struct FloatingGlassTabBar: View {
                             )
                     )
             }
+            .padding(.horizontal, 14)
             .shadow(color: .black.opacity(0.45), radius: 20, x: 0, y: 10)
         } else {
             tabButtonsRow(useLiquidGlass26: false)
                 .padding(5)
                 .background(fallbackDockBackground)
+                .padding(.horizontal, 14)
                 .shadow(color: .black.opacity(style == .obsidianLens ? 0.55 : 0.45), radius: 20, x: 0, y: 10)
         }
     }
@@ -499,19 +513,18 @@ struct FloatingGlassTabBar: View {
                         selectedTab = tab
                     }
                 } label: {
-                    HStack(spacing: 4) {
+                    VStack(spacing: 3) {
                         Image(systemName: tab.icon)
-                            .font(.system(size: 13, weight: .semibold))
-                        if tab != .settings || isSelected {
-                            Text(tab.title)
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                        }
+                            .font(.system(size: 15, weight: .semibold))
+                        Text(tab.title)
+                            .font(.system(size: 10, weight: .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                     }
                     .foregroundStyle(isSelected ? .white : .white.opacity(0.64))
-                    .padding(.horizontal, tab == .settings && !isSelected ? 11 : 11.5)
-                    .padding(.vertical, 9.5)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7)
+                    .padding(.horizontal, 4)
                     .background {
                         if isSelected {
                             if useLiquidGlass26, #available(iOS 26.0, *) {
@@ -561,7 +574,7 @@ struct FloatingGlassTabBar: View {
         switch style {
         case .liquidRefraction:
             Capsule()
-                .fill(Color(red: 0.05, green: 0.07, blue: 0.12).opacity(0.78))
+                .fill((palette.isMonochrome ? Color(white: 0.08) : Color(red: 0.05, green: 0.07, blue: 0.12)).opacity(0.78))
                 .overlay(
                     Capsule()
                         .stroke(
@@ -576,7 +589,7 @@ struct FloatingGlassTabBar: View {
         case .hydroflask:
             ZStack {
                 Capsule()
-                    .fill(Color(red: 0.06, green: 0.09, blue: 0.13).opacity(0.68))
+                    .fill((palette.isMonochrome ? Color(white: 0.09) : Color(red: 0.06, green: 0.09, blue: 0.13)).opacity(0.68))
                 Capsule()
                     .fill(.thinMaterial)
                     .opacity(0.38)
@@ -585,7 +598,7 @@ struct FloatingGlassTabBar: View {
             }
         case .obsidianLens:
             Capsule()
-                .fill(Color(red: 0.04, green: 0.05, blue: 0.07).opacity(0.92))
+                .fill((palette.isMonochrome ? Color(white: 0.04) : Color(red: 0.04, green: 0.05, blue: 0.07)).opacity(0.92))
                 .overlay(Capsule().stroke(Color.white.opacity(0.20), lineWidth: 0.85))
         }
     }

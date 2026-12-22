@@ -23,7 +23,14 @@ struct WorkoutProvider: TimelineProvider {
     }
 
     private func loadTimelineEntry() -> WorkoutEntryTimeline {
-        let last = WorkoutStore.shared.loadSessions().chronological.last
+        let all = WorkoutStore.shared.loadSessions().chronological
+        let past = all.filter { WorkoutDate.daysSince($0.date) != nil }
+        let lastLogged = past.last { session in
+            session.entries.contains { entry in
+                entry.sets.contains { $0.weight > 0 || $0.reps > 0 || $0.partialReps > 0 }
+            }
+        }
+        let last = lastLogged ?? past.last ?? all.last
         let palette = WorkoutStore.shared.loadPalette()
         return WorkoutEntryTimeline(date: Date(), lastSession: last, palette: palette)
     }
@@ -73,7 +80,8 @@ struct TrainingTrackerWidgetView: View {
                                 .foregroundStyle(.white.opacity(0.8))
                                 .lineLimit(1)
                             Spacer(minLength: 6)
-                            if let top = ex.sets.max(by: { ($0.weight, $0.reps) < ($1.weight, $1.reps) }) {
+                            let loggedSets = ex.sets.filter { $0.weight > 0 || $0.reps > 0 || $0.partialReps > 0 }
+                            if let top = loggedSets.max(by: { ($0.weight, $0.reps, $0.partialReps) < ($1.weight, $1.reps, $1.partialReps) }) {
                                 Text(Self.formatTopSet(top, unit: ex.unit))
                                     .font(.system(size: 12, weight: .semibold, design: .monospaced))
                                     .foregroundStyle(.white)
@@ -105,7 +113,9 @@ struct TrainingTrackerWidgetView: View {
         .containerBackground(for: .widget) {
             ZStack {
                 LinearGradient(
-                    colors: [Color(red: 0.04, green: 0.06, blue: 0.10), Color(red: 0.02, green: 0.025, blue: 0.04)],
+                    colors: entry.palette.isMonochrome
+                        ? [Color(white: 0.08), Color.black]
+                        : [Color(red: 0.04, green: 0.06, blue: 0.10), Color(red: 0.02, green: 0.025, blue: 0.04)],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )

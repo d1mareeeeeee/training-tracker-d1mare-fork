@@ -12,7 +12,9 @@ struct TrainingTrackerApp: App {
 }
 
 struct ContentView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var sessions: [WorkoutSession]
+    @State private var plans: [WorkoutPlan]
     @State private var selectedTab: AppTab
     @State private var palette: ThemePalette
     @State private var designStyle: DesignStyle
@@ -22,6 +24,7 @@ struct ContentView: View {
     @State private var copySource: WorkoutSession?
     @State private var libraryVersion: Int = 0
     @State private var hasDraft: Bool
+    @State private var currentDayKey: String = WorkoutDate.isoString()
 
     @Namespace private var tabNamespace
 
@@ -35,6 +38,7 @@ struct ContentView: View {
         if let tabArg = Self.argValue(prefix: "--ui-tab=", from: args)?.lowercased() {
             switch tabArg {
             case "today": initialTab = .today
+            case "plans": initialTab = .plans
             case "exercises": initialTab = .exercises
             case "progress": initialTab = .progress
             case "settings": initialTab = .settings
@@ -46,6 +50,7 @@ struct ContentView: View {
         WorkoutStore.shared.mergeLiftNamesIfNeeded()
         WorkoutStore.shared.renameHomeLocationIfNeeded()
         _sessions = State(initialValue: WorkoutStore.shared.loadSessions())
+        _plans = State(initialValue: WorkoutStore.shared.loadPlans())
         _selectedTab = State(initialValue: initialTab)
         _palette = State(initialValue: initialPalette)
         _designStyle = State(initialValue: initialStyle)
@@ -60,7 +65,8 @@ struct ContentView: View {
                 TopHeaderBar(
                     title: selectedTab.title,
                     palette: palette,
-                    style: designStyle
+                    style: designStyle,
+                    dateText: currentDayKey.isEmpty ? "" : WorkoutDate.headerDate()
                 )
                 .padding(.horizontal, 18)
                 .padding(.top, 8)
@@ -72,10 +78,22 @@ struct ContentView: View {
                         hasDraft: hasDraft,
                         palette: palette,
                         style: designStyle,
+                        todayKey: currentDayKey,
                         onNewSession: { showFreeSession = true },
                         onEditSession: { editingSession = $0 }
                     )
                     .tag(AppTab.today)
+
+                    PlansView(
+                        plans: plans,
+                        palette: palette,
+                        style: designStyle,
+                        onPlansChanged: { updated in
+                            plans = updated
+                        },
+                        onLibraryChanged: reloadAllStoreData
+                    )
+                    .tag(AppTab.plans)
 
                     ExercisesView(
                         palette: palette,
@@ -83,6 +101,7 @@ struct ContentView: View {
                         libraryVersion: libraryVersion,
                         onLibraryChanged: {
                             sessions = WorkoutStore.shared.loadSessions()
+                            plans = WorkoutStore.shared.loadPlans()
                             WidgetCenter.shared.reloadAllTimelines()
                         }
                     )
@@ -92,18 +111,14 @@ struct ContentView: View {
                         sessions: sessions,
                         palette: palette,
                         style: designStyle,
+                        todayKey: currentDayKey,
                         onQuickLog: { showFreeSession = true },
                         onEditSession: { editingSession = $0 }
                     )
                     .tag(AppTab.progress)
 
-                    SettingsView(designStyle: $designStyle, palette: $palette) {
-                        sessions = WorkoutStore.shared.loadSessions()
-                        libraryVersion += 1
-                        hasDraft = WorkoutStore.shared.hasActiveDraft()
-                        WidgetCenter.shared.reloadAllTimelines()
-                    }
-                    .tag(AppTab.settings)
+                    SettingsView(designStyle: $designStyle, palette: $palette, onImport: reloadAllStoreData)
+                        .tag(AppTab.settings)
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
                 .animation(.spring(response: 0.34, dampingFraction: 0.86), value: selectedTab)
@@ -123,13 +138,16 @@ struct ContentView: View {
         }) {
             FreeSessionView(
                 sessions: sessions,
+                plans: plans,
                 palette: palette,
                 style: designStyle,
+                onStoreDataChanged: reloadAllStoreData,
                 onFinish: saveFreeSession
             )
             .preferredColorScheme(.dark)
         }
         .fullScreenCover(item: $editingSession, onDismiss: {
+            libraryVersion += 1
             if let source = copyAfterDismiss {
                 copyAfterDismiss = nil
                 requestCopy(source)
@@ -137,6 +155,7 @@ struct ContentView: View {
         }) { past in
             FreeSessionView(
                 sessions: sessions.filter { $0.id != past.id },
+                plans: plans,
                 palette: palette,
                 style: designStyle,
                 editing: past,
@@ -145,6 +164,7 @@ struct ContentView: View {
                     copyAfterDismiss = source
                     editingSession = nil
                 },
+                onStoreDataChanged: reloadAllStoreData,
                 onFinish: updateSession
             )
             .preferredColorScheme(.dark)
@@ -169,6 +189,29 @@ struct ContentView: View {
             WorkoutStore.shared.savePalette(newVal)
             WidgetCenter.shared.reloadAllTimelines()
         }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                refreshDayKeyIfNeeded()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in
+            refreshDayKeyIfNeeded()
+        }
+    }
+
+    private func reloadAllStoreData() {
+        sessions = WorkoutStore.shared.loadSessions()
+        plans = WorkoutStore.shared.loadPlans()
+        libraryVersion += 1
+        hasDraft = WorkoutStore.shared.hasActiveDraft()
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    private func refreshDayKeyIfNeeded() {
+        let today = WorkoutDate.isoString()
+        if today != currentDayKey {
+            currentDayKey = today
+        }
     }
 
     private func saveFreeSession(_ session: WorkoutSession) {
@@ -176,9 +219,6 @@ struct ContentView: View {
         WorkoutStore.shared.saveSessions(sessions)
         hasDraft = WorkoutStore.shared.hasActiveDraft()
         WidgetCenter.shared.reloadAllTimelines()
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
-            selectedTab = .progress
-        }
     }
 
     private func requestCopy(_ source: WorkoutSession) {
@@ -207,7 +247,9 @@ struct ContentView: View {
             dayTitle: FreeSessionView.dayTitle,
             note: "",
             entries: entries,
-            location: source.location
+            location: source.location,
+            planId: source.planId,
+            planWeekday: source.planWeekday
         )
         WorkoutStore.shared.saveFreeSessionDraft(fresh)
         hasDraft = true

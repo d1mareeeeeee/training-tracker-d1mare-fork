@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 extension SetCopyState {
     var outlineColor: Color {
@@ -9,6 +10,152 @@ extension SetCopyState {
     }
 }
 
+// MARK: - Reusable Workout Entry Card
+
+struct WorkoutEntryGroupCard: View {
+    let group: WorkoutEntryGroup
+    let palette: ThemePalette
+    let style: DesignStyle
+    var isPlanMode: Bool = false
+    var allowContextMenu: Bool = true
+    let onSelect: (WorkoutEntryGroup) -> Void
+    let onRemove: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if group.entries.count > 1 {
+                Label("Выполнялись вместе", systemImage: "link")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(palette.primaryGlow)
+            }
+            ForEach(group.entries, id: \.key) { entry in
+                if entry.key != group.entries.first?.key { Divider() }
+                entryCard(entry)
+            }
+        }
+        .padding(16)
+        .background(
+            GlassCardSurface(
+                cornerRadius: 22,
+                palette: palette,
+                style: style,
+                accentTop: palette.primaryGlow,
+                accentBottom: palette.tertiaryGlow,
+                useLiveGlass: false
+            )
+        )
+    }
+
+    @ViewBuilder
+    private func entryCard(_ entry: WorkoutEntry) -> some View {
+        let button = Button {
+            onSelect(group)
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text(entry.displayName)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    if !entry.sets.isEmpty {
+                        Text("подходов: \(entry.sets.count)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.55))
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.4))
+                }
+
+                if !entry.sets.isEmpty {
+                    VStack(alignment: .leading, spacing: 3) {
+                        SetTableRow(number: "№", weight: "Вес", reps: "Повт.", rir: "RIR", dimWeight: isPlanMode)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        ForEach(Array(entry.sets.enumerated()), id: \.offset) { idx, set in
+                            let weightText = isPlanMode
+                                ? "—"
+                                : (set.weight > 0 ? "\(WorkoutStore.formatWeight(set.weight)) \(entry.unit)" : "—")
+                            let repsText = (set.reps == 0 && set.partialReps == 0)
+                                ? "—"
+                                : (set.partialReps > 0 ? "\(set.reps):\(set.partialReps)" : String(set.reps))
+                            SetTableRow(number: String(idx + 1),
+                                        weight: weightText,
+                                        reps: repsText,
+                                        rir: set.rir.map(WorkoutStore.formatWeight) ?? "",
+                                        dimWeight: isPlanMode)
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(palette.primaryGlow)
+                                .padding(.vertical, 3)
+                                .overlay {
+                                    if let state = set.copyState {
+                                        RoundedRectangle(cornerRadius: 7).stroke(state.outlineColor, lineWidth: 1.4)
+                                    }
+                                }
+                        }
+                    }
+                }
+
+                if !entry.note.isEmpty {
+                    Text(entry.note)
+                        .font(.caption)
+                        .italic()
+                        .foregroundStyle(.white.opacity(0.7))
+                        .multilineTextAlignment(.leading)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+
+        if allowContextMenu {
+            button.contextMenu {
+                Button("Убрать", systemImage: "trash", role: .destructive) {
+                    onRemove(entry.key)
+                }
+            }
+        } else {
+            button
+        }
+    }
+}
+
+struct EntryReorderDropDelegate: DropDelegate {
+    let targetKey: String
+    @Binding var entries: [WorkoutEntry]
+    @Binding var draggingKey: String?
+
+    func dropEntered(info: DropInfo) {
+        guard let dragged = draggingKey, dragged != targetKey else { return }
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+            _ = WorkoutEntryHelpers.moveGroup(draggedKey: dragged, toTargetKey: targetKey, in: &entries)
+        }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        draggingKey = nil
+        return true
+    }
+}
+
+struct EntryReorderResetDropDelegate: DropDelegate {
+    @Binding var draggingKey: String?
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        draggingKey = nil
+        return true
+    }
+}
+
 // MARK: - Free Session Screen
 
 struct FreeSessionView: View {
@@ -16,6 +163,7 @@ struct FreeSessionView: View {
     static let dayTitle = "Тренировка"
 
     let sessions: [WorkoutSession]
+    let plans: [WorkoutPlan]
     let palette: ThemePalette
     let style: DesignStyle
     let onFinish: (WorkoutSession) -> Void
@@ -23,8 +171,10 @@ struct FreeSessionView: View {
     let isEditingPast: Bool
     let onCopyPast: ((WorkoutSession) -> Void)?
     let onDeletePast: (() -> Void)?
+    var onStoreDataChanged: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @State private var session: WorkoutSession
     @State private var library: [LibraryExercise] = WorkoutStore.shared.loadLibrary()
     @State private var showPicker = false
@@ -35,33 +185,67 @@ struct FreeSessionView: View {
     @State private var locations: [String] = WorkoutStore.shared.loadLocations()
     @State private var showAddLocation = false
     @State private var newLocation = ""
+    @State private var selectedPlanId: String?
+    @State private var selectedWeekday: Weekday
+    @State private var applySelectedPlanOnSave: Bool
+    @State private var draggingEntryKey: String?
 
     init(
         sessions: [WorkoutSession],
+        plans: [WorkoutPlan] = [],
         palette: ThemePalette,
         style: DesignStyle,
         editing existing: WorkoutSession? = nil,
         onDeletePast: (() -> Void)? = nil,
         onCopyPast: ((WorkoutSession) -> Void)? = nil,
+        onStoreDataChanged: (() -> Void)? = nil,
         onFinish: @escaping (WorkoutSession) -> Void
     ) {
         self.isEditingPast = existing != nil
         self.onCopyPast = onCopyPast
         self.onDeletePast = onDeletePast
+        self.onStoreDataChanged = onStoreDataChanged
         self.sessions = sessions
+        self.plans = plans
         self.palette = palette
         self.style = style
         self.onFinish = onFinish
 
-        let initial = existing ?? WorkoutStore.shared.loadFreeSessionDraft() ?? WorkoutSession(
+        let loadedDraft = existing == nil ? WorkoutStore.shared.loadActiveDraft() : nil
+
+        let defaultPlanId: String?
+        if let existing {
+            if let existingPlanId = existing.planId, plans.contains(where: { $0.id == existingPlanId }) {
+                defaultPlanId = existingPlanId
+            } else {
+                defaultPlanId = nil
+            }
+        } else if let draft = loadedDraft {
+            if let draftPlanId = draft.planId, plans.contains(where: { $0.id == draftPlanId }) {
+                defaultPlanId = draftPlanId
+            } else {
+                defaultPlanId = nil
+            }
+        } else {
+            defaultPlanId = WorkoutStore.lastUsedPlanId(from: sessions, availablePlans: plans)
+        }
+
+        let defaultWeekday = (existing ?? loadedDraft)?.planWeekday ?? Weekday.today()
+
+        let initial = existing ?? loadedDraft ?? WorkoutSession(
             id: UUID().uuidString,
             date: WorkoutDate.isoString(),
             dayId: Self.dayId,
             dayTitle: Self.dayTitle,
             note: "",
-            entries: []
+            entries: [],
+            planId: defaultPlanId,
+            planWeekday: defaultPlanId == nil ? nil : defaultWeekday
         )
         _session = State(initialValue: initial)
+        _selectedPlanId = State(initialValue: defaultPlanId)
+        _selectedWeekday = State(initialValue: defaultWeekday)
+        _applySelectedPlanOnSave = State(initialValue: existing == nil && initial.entries.isEmpty && defaultPlanId != nil)
     }
 
 
@@ -72,6 +256,11 @@ struct FreeSessionView: View {
 
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 12) {
+                        if !isEditingPast && !plans.isEmpty && (applySelectedPlanOnSave || session.entries.isEmpty) {
+                            planPickerCard
+                        } else if !plans.isEmpty {
+                            planAssignmentRow
+                        }
                         locationPicker
                         datePickerRow
                         sessionNoteField
@@ -79,8 +268,31 @@ struct FreeSessionView: View {
                         if session.entries.isEmpty {
                             emptyState
                         } else {
-                            ForEach(entryGroups, id: \.startIndex) { group in
-                                groupCard(group)
+                            ForEach(WorkoutEntryHelpers.groups(from: session.entries)) { group in
+                                WorkoutEntryGroupCard(
+                                    group: group,
+                                    palette: palette,
+                                    style: style,
+                                    allowContextMenu: false,
+                                    onSelect: {
+                                        draggingEntryKey = nil
+                                        editing = EditorTarget(group: $0)
+                                    },
+                                    onRemove: { removeEntry(key: $0) }
+                                )
+                                .opacity(draggingEntryKey == group.id ? 0.35 : 1.0)
+                                .onDrag {
+                                    draggingEntryKey = group.id
+                                    return NSItemProvider(object: group.id as NSString)
+                                }
+                                .onDrop(
+                                    of: [.text],
+                                    delegate: EntryReorderDropDelegate(
+                                        targetKey: group.id,
+                                        entries: $session.entries,
+                                        draggingKey: $draggingEntryKey
+                                    )
+                                )
                             }
                         }
                     }
@@ -112,8 +324,8 @@ struct FreeSessionView: View {
                         Image(systemName: "ellipsis.circle")
                     }
                     .accessibilityLabel("Действия с тренировкой")
-                    Button(isEditingPast ? "Сохранить" : "Завершить", action: finish)
-                        .disabled(session.entries.isEmpty)
+                    Button("Сохранить", action: finish)
+                        .disabled(session.entries.isEmpty && !canApplySelectedPlanDay)
                 }
             }
             .confirmationDialog("Удалить эту тренировку?", isPresented: $confirmDiscard, titleVisibility: .visible) {
@@ -127,8 +339,29 @@ struct FreeSessionView: View {
                 }
             }
         }
+        .onDrop(of: [.text], delegate: EntryReorderResetDropDelegate(draggingKey: $draggingEntryKey))
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase != .active {
+                draggingEntryKey = nil
+            }
+        }
+        .onDisappear {
+            draggingEntryKey = nil
+        }
         .sheet(isPresented: $showPicker, onDismiss: openPendingExercise) {
-            ExercisePickerSheet(library: $library, alreadyAdded: Set(session.entries.map(\.key))) { picked in
+            ExercisePickerSheet(
+                library: $library,
+                alreadyAdded: Set(session.entries.map(\.key)),
+                onGroupRenamed: { old, new in
+                    for i in session.entries.indices where session.entries[i].muscleGroup == old {
+                        session.entries[i].muscleGroup = new
+                    }
+                },
+                onGroupsChanged: {
+                    library = WorkoutStore.shared.loadLibrary()
+                    onStoreDataChanged?()
+                }
+            ) { picked in
                 pendingExercise = picked
                 showPicker = false
             }
@@ -138,8 +371,10 @@ struct FreeSessionView: View {
             ExerciseEntryEditor(
                 target: target,
                 previousName: previousEntry(for: target)?.displayName,
-                onSave: { saveEntry($0) },
-                onDelete: target.isNew ? nil : { removeEntry(key: target.entry.key) }
+                libraryNotes: Dictionary(uniqueKeysWithValues: library.map { ($0.id, $0.note) }),
+                onSave: { saved, removed in
+                    WorkoutEntryHelpers.applyEdits(saved: saved, removedKeys: removed, to: &session.entries)
+                }
             )
             .preferredColorScheme(.dark)
         }
@@ -178,13 +413,233 @@ struct FreeSessionView: View {
                     : "Подходы с красной обводкой скопированы и не менялись."
             )
         }
+        .onChange(of: selectedPlanId) { _, newValue in
+            guard !isEditingPast && (applySelectedPlanOnSave || session.entries.isEmpty) else { return }
+            applySelectedPlanOnSave = (newValue != nil)
+            session.planId = newValue
+            session.planWeekday = newValue == nil ? nil : selectedWeekday
+        }
+        .onChange(of: selectedWeekday) { _, newValue in
+            guard !isEditingPast && applySelectedPlanOnSave && selectedPlanId != nil else { return }
+            session.planId = selectedPlanId
+            session.planWeekday = newValue
+        }
+        .onChange(of: session.entries.isEmpty) { _, isEmpty in
+            guard !isEditingPast && isEmpty else { return }
+            if let existingPlanId = session.planId, plans.contains(where: { $0.id == existingPlanId }) {
+                selectedPlanId = existingPlanId
+            } else {
+                selectedPlanId = nil
+            }
+            if let existingWeekday = session.planWeekday {
+                selectedWeekday = existingWeekday
+            }
+            applySelectedPlanOnSave = (selectedPlanId != nil)
+        }
         .onChange(of: session) { _, newValue in
             guard !isEditingPast else { return }
-            WorkoutStore.shared.saveFreeSessionDraft(newValue)
+            if newValue.isMeaningfulDraft {
+                WorkoutStore.shared.saveFreeSessionDraft(newValue)
+            } else {
+                WorkoutStore.shared.saveFreeSessionDraft(nil)
+            }
         }
     }
 
     // MARK: Subviews
+
+    private var selectedPlan: WorkoutPlan? {
+        guard let id = selectedPlanId else { return nil }
+        return plans.first(where: { $0.id == id })
+    }
+
+    private var canApplySelectedPlanDay: Bool {
+        guard !isEditingPast, applySelectedPlanOnSave, let plan = selectedPlan else { return false }
+        return !plan.day(for: selectedWeekday).entries.isEmpty
+    }
+
+    private var planAssignmentRow: some View {
+        let currentPlan = session.planId.flatMap { id in plans.first(where: { $0.id == id }) }
+        let labelText: String = {
+            guard let currentPlan else { return "Без плана" }
+            if let weekday = session.planWeekday {
+                return "\(currentPlan.name) · \(weekday.title)"
+            }
+            return currentPlan.name
+        }()
+
+        return Menu {
+            Picker("План", selection: Binding(
+                get: { currentPlan?.id },
+                set: { newId in
+                    session.planId = newId
+                    if newId == nil {
+                        session.planWeekday = nil
+                    } else if session.planWeekday == nil {
+                        session.planWeekday = Weekday.today()
+                    }
+                }
+            )) {
+                Text("Без плана").tag(String?.none)
+                ForEach(plans) { plan in
+                    Text(plan.name).tag(Optional(plan.id))
+                }
+            }
+            if currentPlan != nil {
+                Divider()
+                Picker("День недели", selection: Binding(
+                    get: { session.planWeekday ?? Weekday.today() },
+                    set: { session.planWeekday = $0 }
+                )) {
+                    ForEach(Weekday.allCases) { weekday in
+                        Text(weekday.title).tag(weekday)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "calendar")
+                    .foregroundStyle(palette.primaryGlow)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("План")
+                        .font(.caption2)
+                        .foregroundStyle(.white.opacity(0.6))
+                    Text(labelText)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.6))
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.18), lineWidth: 0.85))
+        }
+    }
+
+    private var planPickerCard: some View {
+        let today = Weekday.today()
+        return VStack(alignment: .leading, spacing: 12) {
+            Menu {
+                Picker("План", selection: $selectedPlanId) {
+                    Text("Без плана").tag(String?.none)
+                    ForEach(plans) { plan in
+                        Text(plan.name).tag(Optional(plan.id))
+                    }
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "calendar")
+                        .foregroundStyle(palette.primaryGlow)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("План")
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.6))
+                        Text(selectedPlan?.name ?? "Без плана")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.6))
+                }
+            }
+
+            if let plan = selectedPlan {
+                let day = plan.day(for: selectedWeekday)
+
+                HStack(spacing: 5) {
+                    ForEach(Weekday.allCases) { weekday in
+                        let isSelected = weekday == selectedWeekday
+                        let isToday = weekday == today
+                        let hasExercises = !plan.day(for: weekday).entries.isEmpty
+                        Button {
+                            withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                selectedWeekday = weekday
+                                applySelectedPlanOnSave = true
+                            }
+                        } label: {
+                            VStack(spacing: 4) {
+                                Text(weekday.shortTitle)
+                                    .font(.system(size: 12, weight: (isSelected || isToday) ? .semibold : .medium))
+                                    .foregroundStyle(
+                                        isSelected
+                                            ? .white
+                                            : (isToday ? palette.primaryGlow : .white.opacity(hasExercises ? 0.82 : 0.45))
+                                    )
+                                Circle()
+                                    .fill(hasExercises ? (isSelected ? Color.white : palette.primaryGlow) : Color.clear)
+                                    .frame(width: 4.5, height: 4.5)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 7)
+                            .background(
+                                Capsule()
+                                    .fill(isSelected ? palette.primaryGlow.opacity(0.32) : Color.white.opacity(0.05))
+                            )
+                            .overlay(
+                                Capsule()
+                                    .stroke(
+                                        isToday
+                                            ? palette.primaryGlow
+                                            : (isSelected ? Color.white.opacity(0.45) : Color.white.opacity(0.12)),
+                                        lineWidth: isToday ? 1.5 : 0.8
+                                    )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Text(selectedWeekday.title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                        if selectedWeekday == today {
+                            Text("Сегодня")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(palette.primaryGlow)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(palette.primaryGlow.opacity(0.16), in: Capsule())
+                        }
+                        Spacer(minLength: 4)
+                        if !day.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text(day.title)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.white.opacity(0.72))
+                                .lineLimit(1)
+                        }
+                    }
+
+                    if day.entries.isEmpty {
+                        Text("День отдыха — упражнений нет")
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.5))
+                    } else {
+                        Text(day.entries.map(\.displayName).joined(separator: " · "))
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.78))
+                            .lineLimit(3)
+                            .multilineTextAlignment(.leading)
+                        Text("Упражнений: \(day.entries.count)")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.white.opacity(0.55))
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.18), lineWidth: 0.85))
+    }
 
     private var locationPicker: some View {
         Menu {
@@ -276,110 +731,36 @@ struct FreeSessionView: View {
 
     private var emptyState: some View {
         VStack(spacing: 8) {
-            Image(systemName: "dumbbell")
-                .font(.system(size: 28, weight: .medium))
-                .foregroundStyle(.white.opacity(0.6))
-            Text("Упражнений пока нет")
-                .font(.headline)
-                .foregroundStyle(.white)
-            Text("Нажми +, чтобы добавить упражнение.")
-                .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.6))
+            if !isEditingPast && canApplySelectedPlanDay {
+                Text("Нажми «Сохранить», чтобы создать тренировку по выбранному дню плана, или +, чтобы добавить упражнения вручную.")
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.62))
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 12)
+            } else {
+                Image(systemName: "dumbbell")
+                    .font(.system(size: 28, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.6))
+                Text("Упражнений пока нет")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                Text("Нажми +, чтобы добавить упражнение.")
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.6))
+            }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 48)
-    }
-
-    private var entryGroups: [ArraySlice<WorkoutEntry>] {
-        let entries = session.entries
-        let starts = entries.indices.filter { $0 == 0 || !entries[$0].linkedToPrevious }
-        return zip(starts, starts.dropFirst() + [entries.endIndex]).map { entries[$0..<$1] }
-    }
-
-    private func groupCard(_ group: ArraySlice<WorkoutEntry>) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if group.count > 1 {
-                Label("Выполнялись вместе", systemImage: "link")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(palette.primaryGlow)
-            }
-            ForEach(group, id: \.key) { entry in
-                if entry.key != group.first?.key { Divider() }
-                entryCard(entry)
-            }
-        }
-        .padding(16)
-        .background(GlassCardSurface(cornerRadius: 22, palette: palette, style: style,
-                                     accentTop: palette.primaryGlow, accentBottom: palette.tertiaryGlow,
-                                     useLiveGlass: false))
+        .padding(.vertical, 36)
     }
 
     private func previousEntry(for target: EditorTarget) -> WorkoutEntry? {
-        let index = session.entries.firstIndex { $0.key == target.entry.key } ?? session.entries.count
+        let index = session.entries.firstIndex { $0.key == target.entries.first?.key } ?? session.entries.count
         return index > 0 ? session.entries[index - 1] : nil
-    }
-
-    private func entryCard(_ entry: WorkoutEntry) -> some View {
-        Button {
-            editing = EditorTarget(entry: entry, isNew: false)
-        } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text(entry.displayName)
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white)
-                    Spacer()
-                    Text("подходов: \(entry.sets.count)")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.white.opacity(0.55))
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.4))
-                }
-
-                if !entry.sets.isEmpty {
-                    VStack(alignment: .leading, spacing: 3) {
-                        SetTableRow(number: "№", weight: "Вес", reps: "Повт.", rir: "RIR")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.secondary)
-                        ForEach(Array(entry.sets.enumerated()), id: \.offset) { idx, set in
-                            SetTableRow(number: String(idx + 1),
-                                        weight: set.weight > 0 ? "\(WorkoutStore.formatWeight(set.weight)) \(entry.unit)" : "—",
-                                        reps: set.partialReps > 0 ? "\(set.reps):\(set.partialReps)" : String(set.reps),
-                                        rir: set.rir.map(WorkoutStore.formatWeight) ?? "")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(palette.primaryGlow)
-                                .padding(.vertical, 3)
-                                .overlay {
-                                    if let state = set.copyState {
-                                        RoundedRectangle(cornerRadius: 7).stroke(state.outlineColor, lineWidth: 1.4)
-                                    }
-                                }
-                        }
-                    }
-                }
-
-                if !entry.note.isEmpty {
-                    Text(entry.note)
-                        .font(.caption)
-                        .italic()
-                        .foregroundStyle(.white.opacity(0.7))
-                        .multilineTextAlignment(.leading)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .contextMenu {
-            Button("Убрать", systemImage: "trash", role: .destructive) {
-                removeEntry(key: entry.key)
-            }
-        }
     }
 
     private var addButton: some View {
         Button {
+            draggingEntryKey = nil
             showPicker = true
         } label: {
             Image(systemName: "plus")
@@ -406,8 +787,10 @@ struct FreeSessionView: View {
         guard let picked = pendingExercise else { return }
         pendingExercise = nil
 
-        if let existing = session.entries.first(where: { $0.key == picked.id }) {
-            editing = EditorTarget(entry: existing, isNew: false)
+        if let existingGroup = WorkoutEntryHelpers.groups(from: session.entries).first(where: { group in
+            group.entries.contains(where: { $0.key == picked.id })
+        }) {
+            editing = EditorTarget(group: existingGroup)
             return
         }
 
@@ -429,27 +812,12 @@ struct FreeSessionView: View {
         editing = EditorTarget(entry: entry, isNew: true)
     }
 
-    private func saveEntry(_ entry: WorkoutEntry) {
-        if let idx = session.entries.firstIndex(where: { $0.key == entry.key }) {
-            session.entries[idx] = entry
-        } else {
-            session.entries.append(entry)
-        }
-    }
-
     private func removeEntry(key: String) {
         withAnimation(.spring(duration: 0.22)) {
             if let i = session.entries.firstIndex(where: { $0.key == key }) {
-                Self.removeEntry(at: i, from: &session.entries)
+                WorkoutEntryHelpers.removeEntry(at: i, from: &session.entries)
             }
         }
-    }
-
-    private static func removeEntry(at i: Int, from entries: inout [WorkoutEntry]) {
-        if i + 1 < entries.count && !entries[i].linkedToPrevious {
-            entries[i + 1].linkedToPrevious = false
-        }
-        entries.remove(at: i)
     }
 
     private var pendingSetCount: Int {
@@ -472,7 +840,7 @@ struct FreeSessionView: View {
     }
 
     private func finish() {
-        guard !session.entries.isEmpty else { return }
+        guard !session.entries.isEmpty || canApplySelectedPlanDay else { return }
         if pendingSetCount > 0 {
             confirmPendingOnFinish = true
             return
@@ -480,7 +848,7 @@ struct FreeSessionView: View {
         commitFinish(dropPending: false)
     }
 
-    /// Clears copy marks (and optionally drops untouched copied sets), then saves.
+    /// Clears copy marks (and optionally drops untouched copied sets), merges plan day if selected, then saves.
     private func commitFinish(dropPending: Bool) {
         var result = session
         result.note = result.note.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -494,8 +862,48 @@ struct FreeSessionView: View {
         }
         // Keep imported note-only exercises; remove only sets emptied by dropping pending copies.
         for i in result.entries.indices.reversed() where result.entries[i].sets.isEmpty && !session.entries[i].sets.isEmpty {
-            Self.removeEntry(at: i, from: &result.entries)
+            WorkoutEntryHelpers.removeEntry(at: i, from: &result.entries)
         }
+
+        if canApplySelectedPlanDay, let plan = selectedPlan {
+            let day = plan.day(for: selectedWeekday)
+            let manualByKey = Dictionary(result.entries.map { ($0.key, $0) }, uniquingKeysWith: { _, latest in latest })
+            var merged = day.entries.map { entry -> WorkoutEntry in
+                if var manual = manualByKey[entry.key] {
+                    manual.linkedToPrevious = entry.linkedToPrevious
+                    return manual
+                }
+                var copy = entry
+                copy.sets = entry.sets.map {
+                    var set = $0
+                    set.copyState = nil
+                    return set
+                }
+                return copy
+            }
+            var existingKeys = Set(merged.map(\.key))
+            var lastAppendedIndex: Int? = nil
+            for (idx, var entry) in result.entries.enumerated() {
+                guard !existingKeys.contains(entry.key) else { continue }
+                if entry.linkedToPrevious && lastAppendedIndex != idx - 1 {
+                    entry.linkedToPrevious = false
+                }
+                merged.append(entry)
+                existingKeys.insert(entry.key)
+                lastAppendedIndex = idx
+            }
+            if !merged.isEmpty {
+                merged[0].linkedToPrevious = false
+            }
+            result.entries = merged
+            result.planId = plan.id
+            result.planWeekday = selectedWeekday
+            let trimmedDayNote = day.note.trimmingCharacters(in: .whitespacesAndNewlines)
+            if result.note.isEmpty && !trimmedDayNote.isEmpty {
+                result.note = trimmedDayNote
+            }
+        }
+
         guard !result.entries.isEmpty else {
             deleteSessionAndDismiss()
             return
@@ -511,19 +919,29 @@ struct FreeSessionView: View {
 
 // MARK: - Exercise Picker
 
-private struct ExercisePickerSheet: View {
+struct ExercisePickerSheet: View {
     @Binding var library: [LibraryExercise]
     let alreadyAdded: Set<String>
+    var onGroupRenamed: ((String, String) -> Void)? = nil
+    var onGroupsChanged: (() -> Void)? = nil
     let onPick: (LibraryExercise) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
+    @State private var showCreateForm = false
 
     var body: some View {
         NavigationStack {
-            ExerciseLibraryList(library: $library, query: $query, onSelect: { ex in
-                onPick(ex)
-            }) { ex in
+            ExerciseLibraryList(
+                library: $library,
+                query: $query,
+                showCreateForm: $showCreateForm,
+                onGroupRenamed: onGroupRenamed,
+                onGroupsChanged: onGroupsChanged,
+                onSelect: { ex in
+                    onPick(ex)
+                }
+            ) { ex in
                 if alreadyAdded.contains(ex.id) {
                     Image(systemName: "checkmark")
                         .foregroundStyle(.secondary)
@@ -535,6 +953,14 @@ private struct ExercisePickerSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Отмена") { dismiss() }
                 }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        showCreateForm = true
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .accessibilityLabel("Новое упражнение")
+                }
             }
         }
     }
@@ -543,9 +969,19 @@ private struct ExercisePickerSheet: View {
 // MARK: - Exercise Entry Editor
 
 struct EditorTarget: Identifiable {
-    var id: String { entry.key }
-    let entry: WorkoutEntry
+    var id: String { entries.first?.key ?? "" }
+    let entries: [WorkoutEntry]
     let isNew: Bool
+
+    init(entry: WorkoutEntry, isNew: Bool) {
+        self.entries = [entry]
+        self.isNew = isNew
+    }
+
+    init(group: WorkoutEntryGroup) {
+        self.entries = group.entries
+        self.isNew = false
+    }
 }
 
 private struct EditableSet: Identifiable {
@@ -553,13 +989,35 @@ private struct EditableSet: Identifiable {
     var value: WorkoutSet
 }
 
-private struct SetTableRow: View {
+private struct EditableEntry: Identifiable {
+    var id: String { original.key }
+    let original: WorkoutEntry
+    let libraryNote: String
+    var sets: [EditableSet]
+    var note: String
+    var unit: String
+    var linkedToPrevious: Bool
+
+    init(entry: WorkoutEntry, libraryNote: String) {
+        self.original = entry
+        self.libraryNote = libraryNote
+        self.sets = entry.sets.map { EditableSet(value: $0) }
+        self.note = entry.note
+        self.unit = entry.unit
+        self.linkedToPrevious = entry.linkedToPrevious
+    }
+}
+
+struct SetTableRow: View {
     let number, weight, reps, rir: String
+    var dimWeight: Bool = false
 
     var body: some View {
         HStack(spacing: 3) {
             Text(number).frame(width: 24)
-            Text(weight).frame(maxWidth: .infinity)
+            Text(weight)
+                .frame(maxWidth: .infinity)
+                .opacity(dimWeight ? 0.32 : 1.0)
             Text(reps).frame(maxWidth: .infinity)
             Text(rir).frame(maxWidth: .infinity)
         }
@@ -567,90 +1025,172 @@ private struct SetTableRow: View {
     }
 }
 
-private struct ExerciseEntryEditor: View {
+struct ExerciseEntryEditor: View {
     let previousName: String?
-    @State private var linkedToPrevious: Bool
     let target: EditorTarget
-    let onSave: (WorkoutEntry) -> Void
-    let onDelete: (() -> Void)?
+    let isPlanMode: Bool
+    let onSave: ([WorkoutEntry], [String]) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var sets: [EditableSet]
-    @State private var note: String
-    @State private var unit: String
+    @State private var items: [EditableEntry]
+    @State private var removedKeys: [String] = []
+    @State private var confirmingRemovalItem: EditableEntry?
     @FocusState private var focused: Bool
 
-    init(target: EditorTarget, previousName: String?, onSave: @escaping (WorkoutEntry) -> Void, onDelete: (() -> Void)?) {
+    init(
+        target: EditorTarget,
+        previousName: String?,
+        isPlanMode: Bool = false,
+        libraryNotes: [String: String] = [:],
+        onSave: @escaping ([WorkoutEntry], [String]) -> Void
+    ) {
         self.previousName = previousName
-        _linkedToPrevious = State(initialValue: target.entry.linkedToPrevious)
         self.target = target
+        self.isPlanMode = isPlanMode
         self.onSave = onSave
-        self.onDelete = onDelete
-        _sets = State(initialValue: target.entry.sets.map { EditableSet(value: $0) })
-        _note = State(initialValue: target.entry.note)
-        _unit = State(initialValue: target.entry.unit)
+        _items = State(initialValue: target.entries.map { entry in
+            EditableEntry(entry: entry, libraryNote: libraryNotes[entry.key] ?? "")
+        })
+    }
+
+    private var canSave: Bool {
+        if isPlanMode { return true }
+        guard !items.isEmpty else { return !removedKeys.isEmpty }
+        return items.allSatisfy { !$0.sets.isEmpty || !$0.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section {
-                    Picker("Единицы", selection: $unit) {
-                        ForEach(WeightUnit.all, id: \.self) { u in
-                            Text(u).tag(u)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                }
+                ForEach($items) { $item in
+                    let idx = items.firstIndex(where: { $0.id == item.id }) ?? 0
+                    let isMulti = items.count > 1
+                    let isLast = idx == items.count - 1
+                    let linkTargetName = idx == 0 ? previousName : items[idx - 1].original.displayName
+                    let trimmedNote = item.note.trimmingCharacters(in: .whitespacesAndNewlines)
 
-                Section {
-                    ForEach(Array(zip(sets.indices, $sets)), id: \.1.id) { idx, binding in
-                        SetRow(number: idx + 1, set: binding.value, focused: $focused)
-                    }
-                    .onDelete { sets.remove(atOffsets: $0) }
-
-                    Button {
-                        let copy = sets.last?.value ?? WorkoutSet(weight: 0, reps: 8)
-                        sets.append(EditableSet(value: WorkoutSet(weight: copy.weight, reps: copy.reps, partialReps: 0, rir: copy.rir)))
-                    } label: {
-                        Label("Добавить подход", systemImage: "plus")
-                    }
-                } header: {
-                    SetColumnsHeader(unit: unit)
-                } footer: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        if sets.contains(where: { $0.value.copyState != nil }) {
-                            Text("Красная обводка: скопированный подход, который ты ещё не трогал. Зелёная: уже отредактирован. Если подход сделан без изменений, нажми на его номер.")
-                        }
-                        Text("Повт.: слева полные повторения, справа неполные (0, если не было). RIR: повторений в запасе. Свайп влево по подходу удаляет его.")
-                    }
-                }
-
-                if let previousName {
                     Section {
-                        Toggle("Вместе с предыдущим", isOn: $linkedToPrevious)
+                        Picker("Единицы", selection: $item.unit) {
+                            ForEach(WeightUnit.all, id: \.self) { u in
+                                Text(u).tag(u)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .disabled(isPlanMode)
+                        .opacity(isPlanMode ? 0.32 : 1.0)
+                        .blur(radius: isPlanMode ? 1.0 : 0)
+                    } header: {
+                        if isMulti {
+                            HStack(spacing: 8) {
+                                Text("\(idx + 1)")
+                                    .font(.caption.weight(.bold).monospacedDigit())
+                                    .foregroundStyle(.white)
+                                    .frame(width: 22, height: 22)
+                                    .background(Color.white.opacity(0.16), in: Circle())
+                                Text(item.original.displayName)
+                                    .font(.headline.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                Spacer()
+                                HStack(spacing: 6) {
+                                    Button {
+                                        moveItem(from: idx, offset: -1)
+                                    } label: {
+                                        Image(systemName: "chevron.up")
+                                            .font(.caption.weight(.semibold))
+                                            .frame(width: 28, height: 28)
+                                            .background(Color.white.opacity(idx == 0 ? 0.04 : 0.12), in: Circle())
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .disabled(idx == 0)
+                                    .accessibilityLabel("Переместить выше")
+
+                                    Button {
+                                        moveItem(from: idx, offset: 1)
+                                    } label: {
+                                        Image(systemName: "chevron.down")
+                                            .font(.caption.weight(.semibold))
+                                            .frame(width: 28, height: 28)
+                                            .background(Color.white.opacity(isLast ? 0.04 : 0.12), in: Circle())
+                                    }
+                                    .buttonStyle(.borderless)
+                                    .disabled(isLast)
+                                    .accessibilityLabel("Переместить ниже")
+                                }
+                            }
+                            .textCase(nil)
+                            .padding(.top, idx == 0 ? 0 : 12)
+                            .padding(.bottom, 2)
+                        }
+                    }
+
+                    Section {
+                        ForEach(Array(zip(item.sets.indices, $item.sets)), id: \.1.id) { setIdx, binding in
+                            SetRow(number: setIdx + 1, set: binding.value, isPlanMode: isPlanMode, focused: $focused)
+                        }
+                        .onDelete { item.sets.remove(atOffsets: $0) }
+
+                        Button {
+                            if isPlanMode {
+                                if let last = item.sets.last?.value {
+                                    item.sets.append(EditableSet(value: WorkoutSet(weight: 0, reps: last.reps, partialReps: 0, rir: last.rir)))
+                                } else {
+                                    item.sets.append(EditableSet(value: WorkoutSet(weight: 0, reps: 0, partialReps: 0, rir: nil)))
+                                }
+                            } else {
+                                let copy = item.sets.last?.value ?? WorkoutSet(weight: 0, reps: 8)
+                                item.sets.append(EditableSet(value: WorkoutSet(weight: copy.weight, reps: copy.reps, partialReps: 0, rir: copy.rir)))
+                            }
+                        } label: {
+                            Label("Добавить подход", systemImage: "plus")
+                        }
+                    } header: {
+                        SetColumnsHeader(unit: item.unit, isPlanMode: isPlanMode)
                     } footer: {
-                        Text(previousName)
+                        if isLast {
+                            VStack(alignment: .leading, spacing: 6) {
+                                if isPlanMode {
+                                    Text("Вес в плане не задаётся. Подходы, повторения, RIR и комментарий — по желанию. Свайп влево по подходу удаляет его.")
+                                } else {
+                                    if items.contains(where: { $0.sets.contains(where: { $0.value.copyState != nil }) }) {
+                                        Text("Красная обводка: скопированный подход, который ты ещё не трогал. Зелёная: уже отредактирован. Если подход сделан без изменений, нажми на его номер.")
+                                    }
+                                    Text("Повт.: полные повторения. Парт.: неполные (0, если не было). RIR: повторений в запасе. Свайп влево по подходу удаляет его.")
+                                }
+                            }
+                        }
                     }
-                }
 
-                Section("Комментарий") {
-                    TextField("Заметки к упражнению", text: $note, axis: .vertical)
-                        .textInputAutocapitalization(.never)
-                        .lineLimit(2...6)
-                        .focused($focused)
-                }
+                    if let linkTargetName {
+                        Section {
+                            Toggle("Вместе с предыдущим", isOn: $item.linkedToPrevious)
+                        } footer: {
+                            Text(linkTargetName)
+                        }
+                    }
 
-                if let onDelete {
                     Section {
-                        Button("Убрать упражнение", role: .destructive) {
-                            onDelete()
-                            dismiss()
+                        TextField("Заметки к упражнению", text: $item.note, axis: .vertical)
+                            .textInputAutocapitalization(.never)
+                            .lineLimit(2...6)
+                            .focused($focused)
+                    } header: {
+                        Text("Комментарий")
+                    } footer: {
+                        if !item.libraryNote.isEmpty && trimmedNote != item.libraryNote {
+                            Text("Из справочника: \(item.libraryNote)")
+                        }
+                    }
+
+                    if !target.isNew {
+                        Section {
+                            Button("Убрать упражнение", role: .destructive) {
+                                removeItem(id: item.id)
+                            }
                         }
                     }
                 }
             }
-            .navigationTitle(target.entry.displayName)
+            .navigationTitle(items.count == 1 ? items[0].original.displayName : "Выполнялись вместе")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -661,7 +1201,7 @@ private struct ExerciseEntryEditor: View {
                         save()
                     }
                     .fontWeight(.semibold)
-                    .disabled(sets.isEmpty && note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(!canSave)
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
@@ -669,38 +1209,96 @@ private struct ExerciseEntryEditor: View {
                         .fontWeight(.semibold)
                 }
             }
+            .confirmationDialog(
+                "Убрать «\(confirmingRemovalItem?.original.displayName ?? "")»?",
+                isPresented: Binding(
+                    get: { confirmingRemovalItem != nil },
+                    set: { if !$0 { confirmingRemovalItem = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button("Убрать", role: .destructive) {
+                    if let targetItem = confirmingRemovalItem {
+                        removedKeys.append(targetItem.id)
+                        confirmingRemovalItem = nil
+                        onSave([], removedKeys)
+                        dismiss()
+                    }
+                }
+            }
+        }
+    }
+
+    private func moveItem(from idx: Int, offset: Int) {
+        let dest = idx + offset
+        guard items.indices.contains(idx), items.indices.contains(dest) else { return }
+        withAnimation(.spring(duration: 0.24)) {
+            let headLink = items[0].linkedToPrevious
+            items.swapAt(idx, dest)
+            for i in items.indices {
+                items[i].linkedToPrevious = (i == 0) ? headLink : true
+            }
+        }
+    }
+
+    private func removeItem(id: String) {
+        if items.count <= 1 {
+            confirmingRemovalItem = items.first(where: { $0.id == id })
+            return
+        }
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        withAnimation(.spring(duration: 0.22)) {
+            removedKeys.append(id)
+            items.remove(at: idx)
+            if idx == 0 && !items.isEmpty {
+                items[0].linkedToPrevious = false
+            }
         }
     }
 
     private func save() {
         focused = false
-        var entry = target.entry
-        entry.sets = sets.map {
-            var s = $0.value
-            let clamped = s.weight.isFinite ? min(SetRow.maxWeight, max(0, s.weight)) : 0
-            s.weight = (clamped * 100).rounded() / 100
-            s.reps = min(SetRow.maxReps, max(0, s.reps))
-            s.partialReps = min(SetRow.maxReps, max(0, s.partialReps))
-            return s
+        var savedEntries: [WorkoutEntry] = []
+        for (idx, item) in items.enumerated() {
+            var entry = item.original
+            entry.sets = item.sets.map {
+                var s = $0.value
+                if isPlanMode {
+                    s.weight = 0
+                } else {
+                    let clamped = s.weight.isFinite ? min(SetRow.maxWeight, max(0, s.weight)) : 0
+                    s.weight = (clamped * 100).rounded() / 100
+                }
+                s.reps = min(SetRow.maxReps, max(0, s.reps))
+                s.partialReps = min(SetRow.maxReps, max(0, s.partialReps))
+                return s
+            }
+            entry.note = item.note.trimmingCharacters(in: .whitespacesAndNewlines)
+            if idx == 0 {
+                entry.linkedToPrevious = previousName != nil && item.linkedToPrevious
+            } else {
+                entry.linkedToPrevious = item.linkedToPrevious
+            }
+            entry.unit = item.unit
+            savedEntries.append(entry)
         }
-        entry.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        entry.linkedToPrevious = previousName != nil && linkedToPrevious
-        entry.unit = unit
-        onSave(entry)
+        onSave(savedEntries, removedKeys)
         dismiss()
     }
 }
 
 private struct SetColumnsHeader: View {
     let unit: String
+    var isPlanMode: Bool = false
 
     var body: some View {
         HStack(spacing: 8) {
             Text("#").frame(width: 18)
-            Text(unit).frame(maxWidth: .infinity)
-            Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
-            Text("Повт.").fixedSize().frame(width: 0).padding(.horizontal, -4)
-            Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
+            Text(isPlanMode ? "Вес" : unit)
+                .frame(maxWidth: .infinity)
+                .opacity(isPlanMode ? 0.35 : 1.0)
+            Text("Повт.").frame(maxWidth: .infinity)
+            Text("Парт.").frame(maxWidth: .infinity)
             Text("RIR").frame(width: 64)
         }
         .font(.caption2.weight(.semibold))
@@ -715,6 +1313,7 @@ private struct SetRow: View {
 
     let number: Int
     @Binding var set: WorkoutSet
+    var isPlanMode: Bool = false
     var focused: FocusState<Bool>.Binding
 
     /// Any real change to a copied, untouched set marks it as edited.
@@ -748,7 +1347,19 @@ private struct SetRow: View {
             .buttonStyle(.borderless)
             .disabled(set.copyState == nil)
 
-            NumberField(value: tracked.weight, allowsDecimal: true, maxValue: Self.maxWeight, focused: focused)
+            if isPlanMode {
+                Text("—")
+                    .font(.body.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 34)
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .opacity(0.32)
+                    .blur(radius: 1.5)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            } else {
+                NumberField(value: tracked.weight, allowsDecimal: true, maxValue: Self.maxWeight, focused: focused)
+            }
 
             NumberField(
                 value: Binding(
