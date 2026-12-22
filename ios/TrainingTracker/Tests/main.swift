@@ -67,3 +67,138 @@ try rejects(JSONSerialization.data(withJSONObject: broken))
 broken["sessions"] = (json["sessions"] as! [Any]) + (json["sessions"] as! [Any])
 try rejects(JSONSerialization.data(withJSONObject: broken))
 print("PASS incomplete and duplicate sessions")
+
+// WorkoutDate validation & formatting
+precondition(WorkoutDate.parseISO("2024-02-29") != nil)
+precondition(WorkoutDate.parseISO("2025-02-29") == nil)
+precondition(WorkoutDate.parseISO("2025-13-01") == nil)
+precondition(WorkoutDate.parseISO("25-01-01") == nil)
+precondition(WorkoutDate.parseISO("2025-01-05") != nil)
+if let leap = WorkoutDate.parseISO("2024-02-29") {
+    precondition(WorkoutDate.isoString(from: leap) == "2024-02-29")
+}
+print("PASS WorkoutDate")
+
+// Safe weight formatting (2 decimals, no Int overflow trap)
+precondition(WorkoutStore.formatWeight(0) == "0")
+precondition(WorkoutStore.formatWeight(-0.0) == "0")
+precondition(WorkoutStore.formatWeight(20) == "20")
+precondition(WorkoutStore.formatWeight(22.5) == "22.5")
+precondition(WorkoutStore.formatWeight(1.25) == "1.25")
+precondition(WorkoutStore.formatWeight(13.75) == "13.75")
+precondition(WorkoutStore.formatWeight(-0.5) == "-0.5")
+precondition(WorkoutStore.formatWeight(-1.0) == "-1")
+precondition(WorkoutStore.formatWeight(.nan) == "0")
+precondition(WorkoutStore.formatWeight(.infinity) == "0")
+precondition(WorkoutStore.formatWeight(1e20).count > 0)
+print("PASS formatWeight")
+
+// Weight unit conversion
+precondition(WeightUnit.convert(50, from: WeightUnit.kg, to: WeightUnit.kg) == 50)
+precondition(abs(WeightUnit.convert(100, from: WeightUnit.lb, to: WeightUnit.kg) - 45.36) < 0.01)
+let backToKg = WeightUnit.convert(WeightUnit.convert(60, from: WeightUnit.kg, to: WeightUnit.lb), from: WeightUnit.lb, to: WeightUnit.kg)
+precondition(abs(backToKg - 60) < 0.02)
+print("PASS WeightUnit.convert")
+
+// Stable same-day ordering
+let sameDayA = WorkoutSession(id: "a", date: "2025-02-01", dayId: "free", dayTitle: "Тренировка", note: "", entries: [row])
+let sameDayB = WorkoutSession(id: "b", date: "2025-02-01", dayId: "free", dayTitle: "Тренировка", note: "", entries: [row])
+let earlierDay = WorkoutSession(id: "c", date: "2025-01-31", dayId: "free", dayTitle: "Тренировка", note: "", entries: [row])
+precondition([sameDayA, earlierDay, sameDayB].chronological.map(\.id) == ["c", "a", "b"])
+precondition([sameDayA, earlierDay, sameDayB].reverseChronological.map(\.id) == ["b", "a", "c"])
+print("PASS chronological ordering")
+
+// Merge backup with case-variant library duplicates & mixed units in one session
+let dupFixture = Data(#"""
+{
+  "version": 1,
+  "sessions": [
+    {
+      "id": "dup-same-unit",
+      "date": "2025-01-04",
+      "entries": [
+        {"key": "u1", "name": "тяга", "muscleGroup": "Спина", "unit": "кг", "sets": [{"weight": 40, "reps": 8}], "note": "n1"},
+        {"key": "u2", "name": "ТЯГА", "muscleGroup": "спина", "unit": "кг", "sets": [{"weight": 42.5, "reps": 6}], "note": "n2"}
+      ]
+    },
+    {
+      "id": "dup-mixed-unit",
+      "date": "2025-01-05",
+      "entries": [
+        {"key": "m1", "name": "тяга", "muscleGroup": "Спина", "unit": "кг", "sets": [{"weight": 40, "reps": 8}]},
+        {"key": "m2", "name": "Тяга", "muscleGroup": "Спина", "unit": "фнт", "sets": [{"weight": 90, "reps": 8}]}
+      ]
+    }
+  ],
+  "library": [
+    {"id": "u1", "name": "тяга", "muscleGroup": "Спина"},
+    {"id": "u2", "name": "ТЯГА", "muscleGroup": "спина"},
+    {"id": "m1", "name": "тяга", "muscleGroup": "Спина"},
+    {"id": "m2", "name": "Тяга", "muscleGroup": "Спина"}
+  ],
+  "locations": [],
+  "muscleGroups": ["Спина", "спина"]
+}
+"""#.utf8)
+try store.importBackup(dupFixture, mode: .merge)
+let sameUnitSession = store.loadSessions().first { $0.id == "dup-same-unit" }!
+precondition(sameUnitSession.entries.count == 1 && sameUnitSession.entries[0].sets.count == 2)
+let mixedUnitSession = store.loadSessions().first { $0.id == "dup-mixed-unit" }!
+precondition(mixedUnitSession.entries.count == 2 && Set(mixedUnitSession.entries.map(\.key)).count == 2)
+print("PASS merge case-variant & mixed-unit collisions")
+
+// mergeLiftNamesIfNeeded with mixed units must keep unique entry keys & survive backup round-trip
+let migSuite = "MigrationTests-" + UUID().uuidString
+let migDefaults = UserDefaults(suiteName: migSuite)!
+defer { migDefaults.removePersistentDomain(forName: migSuite) }
+let migStore = WorkoutStore(defaults: migDefaults)
+let bpShort = migStore.addLibraryExercise(named: "жл", muscleGroup: "Грудь")!
+let bpFull = migStore.addLibraryExercise(named: "жим лежа", muscleGroup: "Грудь")!
+migStore.saveSessions([
+    WorkoutSession(
+        id: "bp-mixed",
+        date: "2025-03-01",
+        dayId: "free",
+        dayTitle: "Тренировка",
+        note: "",
+        entries: [
+            WorkoutEntry(key: bpShort.id, name: "жл", sets: [WorkoutSet(weight: 80, reps: 5)], note: "", unit: WeightUnit.kg, muscleGroup: "Грудь"),
+            WorkoutEntry(key: bpFull.id, name: "жим лежа", sets: [WorkoutSet(weight: 185, reps: 5)], note: "", unit: WeightUnit.lb, muscleGroup: "Грудь")
+        ]
+    )
+])
+migStore.mergeLiftNamesIfNeeded()
+let migEntries = migStore.loadSessions()[0].entries
+precondition(migEntries.count == 2 && Set(migEntries.map(\.key)).count == 2)
+let migExport = try migStore.exportBackup()
+try migStore.importBackup(migExport, mode: .replace)
+print("PASS mergeLiftNamesIfNeeded mixed-unit safety")
+
+// Duplicate rename guard
+let secondEx = migStore.addLibraryExercise(named: "разводка", muscleGroup: "Грудь")!
+precondition(!migStore.renameLibraryExercise(id: secondEx.id, to: "Жим лежа", muscleGroup: "Грудь"))
+precondition(migStore.renameLibraryExercise(id: secondEx.id, to: "разводка гантелей", muscleGroup: "Грудь"))
+print("PASS renameLibraryExercise duplicate guard")
+
+// Muscle group rename & delete propagation
+let g1 = migStore.addMuscleGroup("Ноги")!
+let g2 = migStore.addMuscleGroup("Руки")!
+let legEx = migStore.addLibraryExercise(named: "присед", muscleGroup: g1)!
+migStore.saveFreeSessionDraft(WorkoutSession(
+    id: "g-draft",
+    date: "2025-03-02",
+    dayId: "free",
+    dayTitle: "Тренировка",
+    note: "",
+    entries: [WorkoutEntry(key: legEx.id, name: legEx.name, sets: [WorkoutSet(weight: 100, reps: 5)], note: "", unit: WeightUnit.kg, muscleGroup: g1)]
+))
+precondition(!migStore.renameMuscleGroup(from: g1, to: g2))
+precondition(migStore.renameMuscleGroup(from: g1, to: "Квадрицепс"))
+precondition(migStore.loadMuscleGroups().contains("Квадрицепс") && !migStore.loadMuscleGroups().contains(g1))
+precondition(migStore.loadLibrary().first { $0.id == legEx.id }?.muscleGroup == "Квадрицепс")
+precondition(migStore.loadFreeSessionDraft()?.entries.first?.muscleGroup == "Квадрицепс")
+precondition(migStore.hasActiveDraft())
+migStore.deleteMuscleGroup("Квадрицепс")
+precondition(!migStore.loadMuscleGroups().contains("Квадрицепс"))
+precondition(migStore.loadLibrary().first { $0.id == legEx.id }?.muscleGroup == nil)
+print("PASS muscle group rename & delete")

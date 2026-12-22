@@ -12,20 +12,26 @@
 
   const STORAGE_SESSIONS = 't11_sessions_en_v1';
   const STORAGE_DRAFT = 't11_draft_en_v1';
+  const REST_DURATION_MS = 90000;
+  const inputAnimFrames = new WeakMap();
 
+  const initialDraft = loadDraft();
   const state = {
     sessions: loadSessions(),
     activeScreen: 'today',
     selectedSplit: null,
+    draftSplit: initialDraft.split,
     selectedExerciseKey: null,
+    selectedExerciseStep: 2.5,
     selectedNoteTag: '',
-    draftEntries: loadDraft(),
+    draftEntries: initialDraft.entries,
     chartMetric: 'volume',
     currentPoints: [],
-    restTimer: { running: false, remaining: 90, intervalId: null }
+    showAllHistory: false,
+    restTimer: { running: false, endTime: null, remaining: 90, intervalId: null }
   };
 
-  state.selectedSplit = getNextSplit(state.sessions);
+  state.selectedSplit = state.draftSplit || getNextSplit(state.sessions);
 
   function loadSessions() {
     try {
@@ -45,13 +51,30 @@
   function loadDraft() {
     try {
       const raw = localStorage.getItem(STORAGE_DRAFT);
-      if (raw) return JSON.parse(raw);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return { split: null, entries: parsed };
+        }
+        if (parsed && Array.isArray(parsed.entries)) {
+          return {
+            split: parsed.split && SPLIT_META[parsed.split] ? parsed.split : null,
+            entries: parsed.entries
+          };
+        }
+      }
     } catch {}
-    return [];
+    return { split: null, entries: [] };
   }
 
   function saveDraft() {
-    localStorage.setItem(STORAGE_DRAFT, JSON.stringify(state.draftEntries));
+    if (!state.draftEntries.length) {
+      state.draftSplit = null;
+    }
+    localStorage.setItem(
+      STORAGE_DRAFT,
+      JSON.stringify({ split: state.draftSplit, entries: state.draftEntries })
+    );
   }
 
   function showToast(msg) {
@@ -80,6 +103,13 @@
   }
 
   function animateInputValue(input, targetVal, decimals) {
+    const prevFrame = inputAnimFrames.get(input);
+    if (prevFrame) {
+      cancelAnimationFrame(prevFrame);
+      inputAnimFrames.delete(input);
+    }
+    input.dataset.targetValue = String(targetVal);
+
     const fromVal = parseFloat(input.value);
     if (Number.isNaN(fromVal) || fromVal === targetVal || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       input.value = targetVal;
@@ -95,12 +125,22 @@
       const val = fromVal + (targetVal - fromVal) * eased;
       input.value = decimals > 0 ? (Math.round(val * 10) / 10) : Math.round(val);
       if (t < 1) {
-        requestAnimationFrame(step);
+        inputAnimFrames.set(input, requestAnimationFrame(step));
       } else {
         input.value = targetVal;
+        inputAnimFrames.delete(input);
       }
     }
-    requestAnimationFrame(step);
+    inputAnimFrames.set(input, requestAnimationFrame(step));
+  }
+
+  function readLogicalInputValue(input, fallback) {
+    if (input.dataset.targetValue !== undefined && input.dataset.targetValue !== '') {
+      const target = parseFloat(input.dataset.targetValue);
+      if (!Number.isNaN(target)) return target;
+    }
+    const parsed = parseFloat(input.value);
+    return Number.isNaN(parsed) ? fallback : parsed;
   }
 
   function todayISO() {
@@ -149,10 +189,15 @@
 
     const sorted = [...state.sessions].sort((a, b) => b.date.localeCompare(a.date));
     const lastOverall = sorted[0];
-    const daysGap = lastOverall ? daysBetween(lastOverall.date, today) : 0;
     const daysPill = document.getElementById('hero-days-pill');
-    daysPill.textContent = daysGap === 0 ? 'Trained today' : `${daysGap}d rest`;
-    daysPill.className = `micro-delta ${daysGap >= 2 ? 'positive' : 'warn'}`;
+    if (!lastOverall) {
+      daysPill.textContent = 'No logs yet';
+      daysPill.className = 'micro-delta';
+    } else {
+      const daysGap = daysBetween(lastOverall.date, today);
+      daysPill.textContent = daysGap === 0 ? 'Trained today' : `${daysGap}d rest`;
+      daysPill.className = `micro-delta ${daysGap >= 2 ? 'positive' : 'warn'}`;
+    }
 
     document.getElementById('prev-split-date').textContent = plan.prevSession
       ? `prev ${plan.prevSession.date.slice(5).replace('-', '.')}`
@@ -170,16 +215,27 @@
       const card = document.createElement('button');
       card.type = 'button';
       card.className = 'exercise-card';
-      card.innerHTML = `
-        <div>
-          <div class="exercise-name">${item.name}</div>
-          <div class="exercise-prev">${item.prevSummary}${item.prevNote ? ` · ${item.prevNote}` : ''}</div>
-        </div>
-        <div class="exercise-target">
-          <div class="target-weight tabular-nums">${item.targetWeight} ${unit}</div>
-          <div class="target-sets">${item.targetSets}×${item.targetReps} · ${item.rationale}</div>
-        </div>
-      `;
+
+      const left = document.createElement('div');
+      const nameEl = document.createElement('div');
+      nameEl.className = 'exercise-name';
+      nameEl.textContent = item.name;
+      const prevEl = document.createElement('div');
+      prevEl.className = 'exercise-prev';
+      prevEl.textContent = `${item.prevSummary}${item.prevNote ? ` · ${item.prevNote}` : ''}`;
+      left.append(nameEl, prevEl);
+
+      const right = document.createElement('div');
+      right.className = 'exercise-target';
+      const weightEl = document.createElement('div');
+      weightEl.className = 'target-weight tabular-nums';
+      weightEl.textContent = `${item.targetWeight} ${unit}`;
+      const setsEl = document.createElement('div');
+      setsEl.className = 'target-sets';
+      setsEl.textContent = `${item.targetSets}×${item.targetReps} · ${item.rationale}`;
+      right.append(weightEl, setsEl);
+
+      card.append(left, right);
       card.addEventListener('click', () => {
         state.selectedExerciseKey = item.key;
         switchScreen('log');
@@ -213,10 +269,11 @@
     const item = plan.items.find((i) => i.key === state.selectedExerciseKey) || plan.items[0];
     if (!item) return;
     const unit = item.unit || 'kg';
+    state.selectedExerciseStep = item.step || 2.5;
     document.getElementById('weight-unit-label').textContent = unit;
     const wInput = document.getElementById('input-weight');
     const rInput = document.getElementById('input-reps');
-    wInput.step = item.step >= 5 ? 5 : 0.5;
+    wInput.step = 'any';
     animateInputValue(wInput, item.targetWeight, 1);
     animateInputValue(rInput, item.targetReps, 0);
     document.getElementById('log-target-hint').textContent =
@@ -231,6 +288,9 @@
   }
 
   function addSetToDraft(key, name, w, r, note) {
+    if (!state.draftEntries.length) {
+      state.draftSplit = state.selectedSplit;
+    }
     let entry = state.draftEntries.find((e) => e.key === key);
     if (!entry) {
       entry = { key, name, sets: [], note: '' };
@@ -238,7 +298,11 @@
     }
     entry.sets.push({ w, r });
     if (note && note !== 'clean') {
-      entry.note = note;
+      const existing = entry.note ? entry.note.split(', ').filter(Boolean) : [];
+      if (!existing.includes(note)) {
+        existing.push(note);
+        entry.note = existing.join(', ');
+      }
     }
     saveDraft();
     renderDraftSets();
@@ -249,7 +313,11 @@
     list.innerHTML = '';
 
     if (!state.draftEntries.length) {
-      list.innerHTML = '<div class="mono-muted" style="padding: 8px 4px;">No sets logged yet.</div>';
+      const empty = document.createElement('div');
+      empty.className = 'mono-muted';
+      empty.style.padding = '8px 4px';
+      empty.textContent = 'No sets logged yet.';
+      list.appendChild(empty);
       return;
     }
 
@@ -257,30 +325,62 @@
       const row = document.createElement('div');
       row.className = 'draft-item';
       const setsText = entry.sets.map((s) => `${s.w}×${s.r}`).join(', ');
-      row.innerHTML = `
-        <div>
-          <div class="draft-item-name">${entry.name}</div>
-          <div class="draft-item-sets">${setsText}${entry.note ? ` (${entry.note})` : ''}</div>
-        </div>
-        <button type="button" class="draft-del" aria-label="Remove">×</button>
-      `;
-      row.querySelector('.draft-del').addEventListener('click', () => {
+
+      const info = document.createElement('div');
+      const nameEl = document.createElement('div');
+      nameEl.className = 'draft-item-name';
+      nameEl.textContent = entry.name;
+      const setsEl = document.createElement('div');
+      setsEl.className = 'draft-item-sets';
+      setsEl.textContent = `${setsText}${entry.note ? ` (${entry.note})` : ''}`;
+      info.append(nameEl, setsEl);
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'draft-del';
+      delBtn.setAttribute('aria-label', 'Remove');
+      delBtn.textContent = '×';
+      delBtn.addEventListener('click', () => {
         state.draftEntries.splice(idx, 1);
         saveDraft();
         renderDraftSets();
       });
+
+      row.append(info, delBtn);
       list.appendChild(row);
     });
   }
 
-  // Rest Timer
+  // Rest Timer (wall-clock based so backgrounding Safari does not drift)
+  function updateRestTimerDisplay() {
+    const pill = document.getElementById('rest-timer-pill');
+    const display = document.getElementById('rest-timer-display');
+    if (!state.restTimer.running || !state.restTimer.endTime) return;
+
+    const remaining = Math.max(0, Math.ceil((state.restTimer.endTime - Date.now()) / 1000));
+    state.restTimer.remaining = remaining;
+    if (remaining <= 0) {
+      clearInterval(state.restTimer.intervalId);
+      state.restTimer.intervalId = null;
+      state.restTimer.running = false;
+      state.restTimer.endTime = null;
+      pill.classList.remove('running');
+      display.textContent = 'Ready';
+      showToast('90s rest complete');
+    } else {
+      display.textContent = `${remaining}s`;
+    }
+  }
+
   function toggleRestTimer() {
     const pill = document.getElementById('rest-timer-pill');
     const display = document.getElementById('rest-timer-display');
 
     if (state.restTimer.running) {
       clearInterval(state.restTimer.intervalId);
+      state.restTimer.intervalId = null;
       state.restTimer.running = false;
+      state.restTimer.endTime = null;
       state.restTimer.remaining = 90;
       pill.classList.remove('running');
       display.textContent = '90s';
@@ -288,22 +388,12 @@
     }
 
     state.restTimer.running = true;
+    state.restTimer.endTime = Date.now() + REST_DURATION_MS;
     state.restTimer.remaining = 90;
     pill.classList.add('running');
     display.textContent = '90s';
 
-    state.restTimer.intervalId = setInterval(() => {
-      state.restTimer.remaining -= 1;
-      if (state.restTimer.remaining <= 0) {
-        clearInterval(state.restTimer.intervalId);
-        state.restTimer.running = false;
-        pill.classList.remove('running');
-        display.textContent = 'Ready';
-        showToast('90s rest complete');
-      } else {
-        display.textContent = `${state.restTimer.remaining}s`;
-      }
-    }, 1000);
+    state.restTimer.intervalId = setInterval(updateRestTimerDisplay, 250);
   }
 
   // SCREEN 3: PROGRESS & HAIRLINE SVG CURVE
@@ -333,25 +423,78 @@
     document.getElementById('history-count').textContent = `${sorted.length} logs`;
     list.innerHTML = '';
 
-    for (const session of [...sorted].reverse().slice(0, 8)) {
+    const reversed = [...sorted].reverse();
+    const visible = state.showAllHistory ? reversed : reversed.slice(0, 8);
+
+    for (const session of visible) {
       const card = document.createElement('article');
       card.className = 'history-card';
-      const rowsHtml = session.entries
-        .map((e) => {
-          const setsText = e.sets.map((s) => `${s.w}×${s.r}`).join('  ');
-          return `<div class="history-row"><span class="history-ex-name">${e.name}</span><span class="history-ex-sets">${setsText}</span></div>`;
-        })
-        .join('');
-      const noteHtml = session.note ? `<div class="history-note">${session.note}</div>` : '';
-      card.innerHTML = `
-        <div class="history-top">
-          <span class="history-date">${session.date}</span>
-          <span class="history-split">${SPLIT_META[session.split]?.short || session.split}</span>
-        </div>
-        <div class="history-rows">${rowsHtml}</div>
-        ${noteHtml}
-      `;
+
+      const top = document.createElement('div');
+      top.className = 'history-top';
+
+      const meta = document.createElement('div');
+      meta.className = 'history-meta';
+      const dateEl = document.createElement('span');
+      dateEl.className = 'history-date';
+      dateEl.textContent = session.date;
+      const splitEl = document.createElement('span');
+      splitEl.className = 'history-split';
+      splitEl.textContent = SPLIT_META[session.split]?.short || session.split;
+      meta.append(dateEl, splitEl);
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'draft-del history-del';
+      delBtn.setAttribute('aria-label', 'Delete workout');
+      delBtn.textContent = '×';
+      delBtn.addEventListener('click', () => {
+        if (!confirm(`Delete workout from ${session.date}?`)) return;
+        state.sessions = state.sessions.filter((s) => s.id !== session.id);
+        saveSessions();
+        showToast('Workout deleted');
+        renderProgress();
+      });
+
+      top.append(meta, delBtn);
+      card.appendChild(top);
+
+      const rowsWrap = document.createElement('div');
+      rowsWrap.className = 'history-rows';
+      for (const e of session.entries) {
+        const row = document.createElement('div');
+        row.className = 'history-row';
+        const exName = document.createElement('span');
+        exName.className = 'history-ex-name';
+        exName.textContent = e.name;
+        const exSets = document.createElement('span');
+        exSets.className = 'history-ex-sets';
+        exSets.textContent = e.sets.map((s) => `${s.w}×${s.r}`).join('  ');
+        row.append(exName, exSets);
+        rowsWrap.appendChild(row);
+      }
+      card.appendChild(rowsWrap);
+
+      if (session.note) {
+        const noteEl = document.createElement('div');
+        noteEl.className = 'history-note';
+        noteEl.textContent = session.note;
+        card.appendChild(noteEl);
+      }
+
       list.appendChild(card);
+    }
+
+    if (reversed.length > 8) {
+      const toggleBtn = document.createElement('button');
+      toggleBtn.type = 'button';
+      toggleBtn.className = 'btn-ghost history-toggle';
+      toggleBtn.textContent = state.showAllHistory ? 'Show recent 8' : `Show all (${reversed.length})`;
+      toggleBtn.addEventListener('click', () => {
+        state.showAllHistory = !state.showAllHistory;
+        renderHistoryList(sorted);
+      });
+      list.appendChild(toggleBtn);
     }
   }
 
@@ -388,33 +531,67 @@
   }
 
   function updateChart(sorted) {
+    const metricSelect = document.getElementById('chart-metric-select');
+    const selectedOption = metricSelect.options[metricSelect.selectedIndex];
+    const chartTitle = state.chartMetric === 'volume'
+      ? 'Session Volume'
+      : (selectedOption ? selectedOption.textContent : 'Exercise Progress');
+    document.getElementById('chart-title').textContent = chartTitle;
+
+    const lineEl = document.getElementById('chart-line');
+    const areaEl = document.getElementById('chart-area');
+    const peakDotEl = document.getElementById('chart-peak-dot');
+    const stemEl = document.getElementById('chart-stem');
+    const peakLabelEl = document.getElementById('chart-peak-label');
+    const xLabels = document.getElementById('chart-x-labels');
+
     const series = getSeriesForMetric(sorted, state.chartMetric);
     const w = 320;
     const h = 128;
     const padX = 12;
     const padY = 16;
 
-    if (!series.length) return;
+    if (!series.length) {
+      lineEl.setAttribute('d', '');
+      areaEl.setAttribute('d', '');
+      peakDotEl.setAttribute('visibility', 'hidden');
+      stemEl.setAttribute('visibility', 'hidden');
+      peakLabelEl.textContent = 'No data yet';
+      xLabels.innerHTML = '';
+      state.currentPoints = [];
+      return;
+    }
+
+    peakDotEl.setAttribute('visibility', 'visible');
+    stemEl.setAttribute('visibility', 'visible');
 
     const vals = series.map((s) => s.value);
     const min = Math.min(...vals);
     const max = Math.max(...vals);
-    const span = max - min || 1;
+    const rawSpan = max - min;
 
     const targetPoints = series.map((s, idx) => {
       const x = series.length === 1 ? w / 2 : padX + (idx / (series.length - 1)) * (w - padX * 2);
-      const y = h - padY - ((s.value - min) / span) * (h - padY * 2);
+      const y = rawSpan === 0 ? h / 2 : h - padY - ((s.value - min) / rawSpan) * (h - padY * 2);
       return { x, y, value: s.value, label: s.label };
     });
 
     const peak = targetPoints.reduce((best, p) => (p.value > best.value ? p : best), targetPoints[0]);
-    document.getElementById('chart-peak-label').textContent = `Peak: ${peak.value} kg (${peak.label})`;
+    peakLabelEl.textContent = `Peak: ${peak.value} kg (${peak.label})`;
 
-    const xLabels = document.getElementById('chart-x-labels');
-    const first = series[0]?.label || '';
-    const mid = series[Math.floor(series.length / 2)]?.label || '';
-    const last = series[series.length - 1]?.label || '';
-    xLabels.innerHTML = `<span>${first}</span><span>${mid}</span><span>${last}</span>`;
+    xLabels.innerHTML = '';
+    const labels = series.length === 1
+      ? [series[0].label]
+      : [
+          series[0].label,
+          series[Math.floor(series.length / 2)].label,
+          series[series.length - 1].label
+        ];
+    for (const label of labels) {
+      const span = document.createElement('span');
+      span.textContent = label;
+      xLabels.appendChild(span);
+    }
 
     const fromPoints = state.currentPoints.length === targetPoints.length
       ? state.currentPoints
@@ -432,17 +609,19 @@
       }));
 
       const lineD = buildSmoothPath(interp);
-      const areaD = `${lineD} L ${interp[interp.length - 1].x.toFixed(2)} ${h} L ${interp[0].x.toFixed(2)} ${h} Z`;
-      document.getElementById('chart-line').setAttribute('d', lineD);
-      document.getElementById('chart-area').setAttribute('d', areaD);
+      const areaD = interp.length > 1
+        ? `${lineD} L ${interp[interp.length - 1].x.toFixed(2)} ${h} L ${interp[0].x.toFixed(2)} ${h} Z`
+        : '';
+      lineEl.setAttribute('d', lineD);
+      areaEl.setAttribute('d', areaD);
 
       const peakIdx = targetPoints.indexOf(peak);
       const curPeak = interp[peakIdx];
-      document.getElementById('chart-peak-dot').setAttribute('cx', curPeak.x.toFixed(2));
-      document.getElementById('chart-peak-dot').setAttribute('cy', curPeak.y.toFixed(2));
-      document.getElementById('chart-stem').setAttribute('x1', curPeak.x.toFixed(2));
-      document.getElementById('chart-stem').setAttribute('x2', curPeak.x.toFixed(2));
-      document.getElementById('chart-stem').setAttribute('y1', curPeak.y.toFixed(2));
+      peakDotEl.setAttribute('cx', curPeak.x.toFixed(2));
+      peakDotEl.setAttribute('cy', curPeak.y.toFixed(2));
+      stemEl.setAttribute('x1', curPeak.x.toFixed(2));
+      stemEl.setAttribute('x2', curPeak.x.toFixed(2));
+      stemEl.setAttribute('y1', curPeak.y.toFixed(2));
 
       if (t < 1) {
         requestAnimationFrame(frame);
@@ -476,28 +655,41 @@
     syncInputsToSelectedExercise(plan);
   });
 
+  document.getElementById('input-weight').addEventListener('input', (e) => {
+    delete e.target.dataset.targetValue;
+  });
+
+  document.getElementById('input-reps').addEventListener('input', (e) => {
+    delete e.target.dataset.targetValue;
+    syncRepChips(parseInt(e.target.value, 10));
+  });
+
   document.getElementById('w-minus').addEventListener('click', () => {
     const input = document.getElementById('input-weight');
-    const step = parseFloat(input.step) || 2.5;
-    animateInputValue(input, Math.max(0, roundWeight(parseFloat(input.value || 0) - step)), 1);
+    const step = state.selectedExerciseStep || 2.5;
+    const current = readLogicalInputValue(input, 0);
+    animateInputValue(input, Math.max(0, roundWeight(current - step)), 1);
   });
 
   document.getElementById('w-plus').addEventListener('click', () => {
     const input = document.getElementById('input-weight');
-    const step = parseFloat(input.step) || 2.5;
-    animateInputValue(input, roundWeight(parseFloat(input.value || 0) + step), 1);
+    const step = state.selectedExerciseStep || 2.5;
+    const current = readLogicalInputValue(input, 0);
+    animateInputValue(input, roundWeight(current + step), 1);
   });
 
   document.getElementById('r-minus').addEventListener('click', () => {
     const input = document.getElementById('input-reps');
-    const val = Math.max(1, parseInt(input.value || 8, 10) - 1);
+    const current = readLogicalInputValue(input, 8);
+    const val = Math.max(1, Math.round(current) - 1);
     animateInputValue(input, val, 0);
     syncRepChips(val);
   });
 
   document.getElementById('r-plus').addEventListener('click', () => {
     const input = document.getElementById('input-reps');
-    const val = parseInt(input.value || 8, 10) + 1;
+    const current = readLogicalInputValue(input, 8);
+    const val = Math.round(current) + 1;
     animateInputValue(input, val, 0);
     syncRepChips(val);
   });
@@ -527,12 +719,15 @@
     const select = document.getElementById('log-exercise-select');
     const key = select.value;
     const name = select.options[select.selectedIndex].textContent;
-    const w = parseFloat(document.getElementById('input-weight').value);
-    const r = parseInt(document.getElementById('input-reps').value, 10);
-    if (Number.isNaN(w) || Number.isNaN(r) || r <= 0) return;
+    const w = readLogicalInputValue(document.getElementById('input-weight'), NaN);
+    const r = Math.round(readLogicalInputValue(document.getElementById('input-reps'), NaN));
+    if (Number.isNaN(w) || w < 0 || Number.isNaN(r) || r <= 0) {
+      showToast('Enter valid weight and reps');
+      return;
+    }
 
-    addSetToDraft(key, name, w, r, state.selectedNoteTag);
-    showToast(`Logged: ${w}×${r}`);
+    addSetToDraft(key, name, roundWeight(w), r, state.selectedNoteTag);
+    showToast(`Logged: ${roundWeight(w)}×${r}`);
     if (!state.restTimer.running) toggleRestTimer();
   });
 
@@ -560,7 +755,7 @@
     }
     const md = formatLogMarkdown({
       date: todayISO(),
-      split: state.selectedSplit,
+      split: state.draftSplit || state.selectedSplit,
       note: '',
       entries: state.draftEntries
     });
@@ -580,17 +775,24 @@
     const session = {
       id: `${todayISO()}-${Date.now()}`,
       date: todayISO(),
-      split: state.selectedSplit,
+      split: state.draftSplit || state.selectedSplit,
       note: '',
       entries: state.draftEntries
     };
     state.sessions.push(session);
     saveSessions();
     state.draftEntries = [];
+    state.draftSplit = null;
     saveDraft();
     state.selectedSplit = getNextSplit(state.sessions);
     showToast('Workout saved');
     switchScreen('progress');
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && state.restTimer.running) {
+      updateRestTimerDisplay();
+    }
   });
 
   document.getElementById('chart-metric-select').addEventListener('change', (e) => {

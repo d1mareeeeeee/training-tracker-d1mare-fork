@@ -1,6 +1,5 @@
 import SwiftUI
 import WidgetKit
-import UIKit
 
 @main
 struct TrainingTrackerApp: App {
@@ -21,6 +20,8 @@ struct ContentView: View {
     @State private var editingSession: WorkoutSession?
     @State private var copyAfterDismiss: WorkoutSession?
     @State private var copySource: WorkoutSession?
+    @State private var libraryVersion: Int = 0
+    @State private var hasDraft: Bool
 
     @Namespace private var tabNamespace
 
@@ -48,6 +49,7 @@ struct ContentView: View {
         _selectedTab = State(initialValue: initialTab)
         _palette = State(initialValue: initialPalette)
         _designStyle = State(initialValue: initialStyle)
+        _hasDraft = State(initialValue: WorkoutStore.shared.hasActiveDraft())
     }
 
     var body: some View {
@@ -57,7 +59,6 @@ struct ContentView: View {
             VStack(spacing: 0) {
                 TopHeaderBar(
                     title: selectedTab.title,
-                    dayTitle: nil,
                     palette: palette,
                     style: designStyle
                 )
@@ -68,6 +69,7 @@ struct ContentView: View {
                 TabView(selection: $selectedTab) {
                     TodayView(
                         sessions: sessions,
+                        hasDraft: hasDraft,
                         palette: palette,
                         style: designStyle,
                         onNewSession: { showFreeSession = true },
@@ -78,7 +80,11 @@ struct ContentView: View {
                     ExercisesView(
                         palette: palette,
                         style: designStyle,
-                        onLibraryChanged: { sessions = WorkoutStore.shared.loadSessions() }
+                        libraryVersion: libraryVersion,
+                        onLibraryChanged: {
+                            sessions = WorkoutStore.shared.loadSessions()
+                            WidgetCenter.shared.reloadAllTimelines()
+                        }
                     )
                     .tag(AppTab.exercises)
 
@@ -86,12 +92,15 @@ struct ContentView: View {
                         sessions: sessions,
                         palette: palette,
                         style: designStyle,
-                        onQuickLog: { showFreeSession = true }
+                        onQuickLog: { showFreeSession = true },
+                        onEditSession: { editingSession = $0 }
                     )
                     .tag(AppTab.progress)
 
                     SettingsView(designStyle: $designStyle, palette: $palette) {
                         sessions = WorkoutStore.shared.loadSessions()
+                        libraryVersion += 1
+                        hasDraft = WorkoutStore.shared.hasActiveDraft()
                         WidgetCenter.shared.reloadAllTimelines()
                     }
                     .tag(AppTab.settings)
@@ -108,7 +117,10 @@ struct ContentView: View {
             )
             .padding(.bottom, 8)
         }
-        .fullScreenCover(isPresented: $showFreeSession) {
+        .fullScreenCover(isPresented: $showFreeSession, onDismiss: {
+            hasDraft = WorkoutStore.shared.hasActiveDraft()
+            libraryVersion += 1
+        }) {
             FreeSessionView(
                 sessions: sessions,
                 palette: palette,
@@ -162,6 +174,7 @@ struct ContentView: View {
     private func saveFreeSession(_ session: WorkoutSession) {
         sessions.append(session)
         WorkoutStore.shared.saveSessions(sessions)
+        hasDraft = WorkoutStore.shared.hasActiveDraft()
         WidgetCenter.shared.reloadAllTimelines()
         withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
             selectedTab = .progress
@@ -169,7 +182,7 @@ struct ContentView: View {
     }
 
     private func requestCopy(_ source: WorkoutSession) {
-        if let draft = WorkoutStore.shared.loadFreeSessionDraft(), !draft.entries.isEmpty {
+        if WorkoutStore.shared.hasActiveDraft() {
             copySource = source
         } else {
             copyToToday(source)
@@ -178,8 +191,6 @@ struct ContentView: View {
 
     /// New workout for today with the same exercises; every set starts as "not edited yet".
     private func copyToToday(_ source: WorkoutSession) {
-        let df = DateFormatter()
-        df.dateFormat = "yyyy-MM-dd"
         let entries = source.entries.map { entry -> WorkoutEntry in
             var copy = entry
             copy.sets = entry.sets.map {
@@ -191,7 +202,7 @@ struct ContentView: View {
         }
         let fresh = WorkoutSession(
             id: UUID().uuidString,
-            date: df.string(from: Date()),
+            date: WorkoutDate.isoString(),
             dayId: FreeSessionView.dayId,
             dayTitle: FreeSessionView.dayTitle,
             note: "",
@@ -199,6 +210,7 @@ struct ContentView: View {
             location: source.location
         )
         WorkoutStore.shared.saveFreeSessionDraft(fresh)
+        hasDraft = true
         showFreeSession = true
     }
 

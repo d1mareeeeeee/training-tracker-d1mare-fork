@@ -2,14 +2,14 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#090d14">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Workouts">
   <title>TrainingTracker</title>
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="apple-touch-icon" href="icons/icon-192.svg">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -30,12 +30,12 @@
     <!-- Top Header -->
     <header class="top-bar">
       <div>
-        <div class="top-date" id="today-date-label">November 26</div>
+        <div class="top-date" id="today-date-label">—</div>
         <h1 class="top-title" id="screen-title">Today</h1>
       </div>
       <div class="status-pill" id="cycle-badge">
         <span class="status-dot"></span>
-        <span id="cycle-badge-text">Back + Triceps</span>
+        <span id="cycle-badge-text">—</span>
       </div>
     </header>
 
@@ -45,9 +45,9 @@
         <div class="hero-top">
           <div>
             <div class="hero-label">Next Split</div>
-            <h2 class="hero-split" id="hero-split-title">Back + Triceps</h2>
+            <h2 class="hero-split" id="hero-split-title">—</h2>
           </div>
-          <span class="micro-delta positive" id="hero-days-pill">19d rest</span>
+          <span class="micro-delta" id="hero-days-pill">—</span>
         </div>
 
         <p class="hero-rule" id="hero-rule-text"></p>
@@ -65,7 +65,7 @@
 
       <div class="section-head">
         <span>Plan &amp; Target Weights</span>
-        <span class="mono-muted" id="prev-split-date">prev 10.31</span>
+        <span class="mono-muted" id="prev-split-date">—</span>
       </div>
 
       <div id="today-plan-list" class="plan-list"></div>
@@ -76,14 +76,14 @@
       <article class="glass-squircle logger-card">
         <div class="logger-head">
           <label class="field-label" for="log-exercise-select">Exercise</label>
-          <div class="rest-timer-pill" id="rest-timer-pill" role="button" tabindex="0" aria-label="Rest timer">
+          <button type="button" class="rest-timer-pill" id="rest-timer-pill" aria-label="Rest timer">
             <span id="rest-timer-display">90s</span>
-          </div>
+          </button>
         </div>
 
         <select id="log-exercise-select" class="glass-select"></select>
 
-        <div class="target-hint" id="log-target-hint">Target: 68 kg × 8 (4 sets)</div>
+        <div class="target-hint" id="log-target-hint">—</div>
 
         <div class="stepper-grid">
           <div class="stepper-box">
@@ -116,7 +116,7 @@
         <button type="button" class="btn-primary full-width" id="btn-add-set">Log Set</button>
 
         <div class="compact-parser">
-          <input type="text" id="compact-input" class="glass-input mono-text" placeholder="Quick line: 68 8 8 8 8" aria-label="Compact set input">
+          <input type="text" id="compact-input" class="glass-input mono-text" placeholder="Quick: 68 8 8 8 or 14x8 12x8" aria-label="Compact set input">
           <button type="button" class="btn-ghost" id="btn-parse-compact">Add</button>
         </div>
 
@@ -206,7 +206,7 @@
 
       <div class="section-head">
         <span>Workout History</span>
-        <span class="mono-muted" id="history-count">10 logs</span>
+        <span class="mono-muted" id="history-count">0 logs</span>
       </div>
 
       <div id="history-list" class="history-list"></div>

@@ -1,11 +1,19 @@
-# TrainingTracker iOS + WidgetKit Setup
+# TrainingTracker (`ios/TrainingTracker/`)
 
-1. Установи **Xcode** из Mac App Store.
-2. Создай новый проект: `File → New → Project → iOS App` (Interface: SwiftUI, Language: Swift, Name: `TrainingTracker`).
-3. Добавь виджет: `File → New → Target → Widget Extension` (Name: `TrainingTrackerWidget`, без Live Activity).
-4. В настройках **Signing & Capabilities** для обоих таргетов (`TrainingTracker` и `TrainingTrackerWidget`) добавь **App Groups** → `group.com.misha.trainingtracker`.
-5. Замени сгенерированные файлы на готовые из этой папки:
-   - `Shared/WorkoutModels.swift` (добавь в Target Membership для обоих таргетов)
-   - `TrainingTrackerApp/TrainingTrackerApp.swift` (в таргет приложения)
-   - `TrainingTrackerWidget/TrainingTrackerWidget.swift` (в таргет виджета)
-6. Подключи iPhone по кабелю и нажми `Cmd + R`. После этого виджет появится в списке виджетов экрана Домой.
+Готовый Xcode-проект для нативных Apple-таргетов:
+
+- `TrainingTracker` — iOS-приложение (SwiftUI, iOS 17.0+, русский интерфейс): свободный журнал тренировок, библиотека упражнений, группы мышц, места, графики прогресса и JSON-бэкапы.
+- `TrainingTrackerWidget` — виджет экрана «Домой» (`systemSmall`, `systemMedium`), показывающий последнюю тренировку.
+- `TrainingTrackerWatch` — watchOS-таргет с автономным таймером отдыха (watchOS 10.0+; не является текущим приоритетом, но сохраняет совместимость с `Shared/WorkoutModels.swift`).
+
+## Структура
+
+- `Shared/WorkoutModels.swift` — общие модели, `WorkoutDate`, `WeightUnit`, `WorkoutStore`, миграции и Backup v1 (подключён ко всем таргетам и к CLI-тестам).
+- `TrainingTrackerApp/` — экраны и UI-компоненты iOS-приложения.
+- `TrainingTrackerWidget/` — код, `Info.plist` и entitlements виджета.
+- `TrainingTrackerWatch/` — код, `Info.plist` и entitlements watchOS-приложения.
+- `Tests/main.swift` — автономный Swift-скрипт для проверки моделей, дат, миграций и резервного копирования.
+
+## Настройка и проверка
+
+Подробная инструкция по подписи, App Groups (и предупреждение о работе виджета на бесплатном Apple ID), а также команды запуска тестов и сборки находятся в корневом [README.md](../../README.md).

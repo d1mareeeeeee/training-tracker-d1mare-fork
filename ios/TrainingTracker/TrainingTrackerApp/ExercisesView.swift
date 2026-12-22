@@ -83,6 +83,7 @@ struct ExerciseLibraryList<Trailing: View>: View {
             }
         }) {
             ExerciseForm(name: trimmedQuery) { created = $0 }
+                .preferredColorScheme(.dark)
         }
     }
 
@@ -99,16 +100,29 @@ struct ExerciseLibraryList<Trailing: View>: View {
 // MARK: - Exercises Tab
 
 struct ExercisesView: View {
+    private enum ExerciseFormTarget: Identifiable {
+        case create(String)
+        case edit(LibraryExercise)
+
+        var id: String {
+            switch self {
+            case .create(let initialName): return "create:\(initialName)"
+            case .edit(let ex): return "edit:\(ex.id)"
+            }
+        }
+    }
+
     let palette: ThemePalette
     let style: DesignStyle
-    /// Called after a rename so the caller can reload sessions (names change there too).
+    let libraryVersion: Int
+    /// Called after a rename or group change so the caller can reload sessions and widgets.
     let onLibraryChanged: () -> Void
 
     @State private var library: [LibraryExercise] = WorkoutStore.shared.loadLibrary()
     @State private var query = ""
-    @State private var showForm = false
-    @State private var editing: LibraryExercise?
+    @State private var formTarget: ExerciseFormTarget?
     @State private var deleting: LibraryExercise?
+    @State private var showGroupsSheet = false
     @FocusState private var searchFocused: Bool
 
     private var trimmedQuery: String {
@@ -132,8 +146,7 @@ struct ExercisesView: View {
 
                 if !trimmedQuery.isEmpty && !hasExactMatch {
                     Button {
-                        editing = nil
-                        showForm = true
+                        formTarget = .create(trimmedQuery)
                     } label: {
                         Label("Добавить «\(trimmedQuery)»", systemImage: "plus.circle.fill")
                             .font(.subheadline.weight(.semibold))
@@ -163,12 +176,28 @@ struct ExercisesView: View {
             .padding(.bottom, 96)
         }
         .scrollDismissesKeyboard(.interactively)
-        .sheet(isPresented: $showForm) {
-            ExerciseForm(name: trimmedQuery, exercise: editing) { _ in
-                library = WorkoutStore.shared.loadLibrary()
-                if editing == nil { query = "" }
-                onLibraryChanged()
+        .sheet(item: $formTarget) { target in
+            switch target {
+            case .create(let initialName):
+                ExerciseForm(name: initialName, onGroupsChanged: reloadAll) { _ in
+                    library = WorkoutStore.shared.loadLibrary()
+                    if !initialName.isEmpty { query = "" }
+                    onLibraryChanged()
+                }
+                .preferredColorScheme(.dark)
+            case .edit(let ex):
+                ExerciseForm(name: ex.name, exercise: ex, onGroupsChanged: reloadAll) { _ in
+                    library = WorkoutStore.shared.loadLibrary()
+                    onLibraryChanged()
+                }
+                .preferredColorScheme(.dark)
             }
+        }
+        .sheet(isPresented: $showGroupsSheet) {
+            MuscleGroupsSheet {
+                reloadAll()
+            }
+            .preferredColorScheme(.dark)
         }
         .confirmationDialog(
             "Удалить «\(deleting?.displayName ?? "")»?",
@@ -191,6 +220,14 @@ struct ExercisesView: View {
         .onAppear {
             library = WorkoutStore.shared.loadLibrary()
         }
+        .onChange(of: libraryVersion) { _, _ in
+            library = WorkoutStore.shared.loadLibrary()
+        }
+    }
+
+    private func reloadAll() {
+        library = WorkoutStore.shared.loadLibrary()
+        onLibraryChanged()
     }
 
     private var searchBar: some View {
@@ -219,8 +256,20 @@ struct ExercisesView: View {
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.white.opacity(0.18), lineWidth: 0.85))
 
             Button {
-                editing = nil
-                showForm = true
+                showGroupsSheet = true
+            } label: {
+                Image(systemName: "tag")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(Color.white.opacity(0.08), in: Circle())
+                    .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 0.85))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Группы мышц")
+
+            Button {
+                formTarget = .create("")
             } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 16, weight: .semibold))
@@ -242,8 +291,7 @@ struct ExercisesView: View {
             Spacer(minLength: 8)
             Menu {
                 Button("Изменить", systemImage: "pencil") {
-                    editing = ex
-                    showForm = true
+                    formTarget = .edit(ex)
                 }
                 Button("Удалить", systemImage: "trash", role: .destructive) {
                     deleting = ex
@@ -274,6 +322,7 @@ struct ExercisesView: View {
 
 private struct ExerciseForm: View {
     let exercise: LibraryExercise?
+    let onGroupsChanged: (() -> Void)?
     let onSave: (LibraryExercise) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
@@ -281,9 +330,17 @@ private struct ExerciseForm: View {
     @State private var groups = WorkoutStore.shared.loadMuscleGroups()
     @State private var addingGroup = false
     @State private var newGroup = ""
+    @State private var showManageGroups = false
+    @State private var duplicateAlert = false
 
-    init(name: String, exercise: LibraryExercise? = nil, onSave: @escaping (LibraryExercise) -> Void) {
+    init(
+        name: String,
+        exercise: LibraryExercise? = nil,
+        onGroupsChanged: (() -> Void)? = nil,
+        onSave: @escaping (LibraryExercise) -> Void
+    ) {
         self.exercise = exercise
+        self.onGroupsChanged = onGroupsChanged
         self.onSave = onSave
         _name = State(initialValue: exercise?.name ?? name)
         _group = State(initialValue: exercise?.muscleGroup)
@@ -305,6 +362,11 @@ private struct ExerciseForm: View {
                     Button("Добавить группу…", systemImage: "plus") {
                         newGroup = ""
                         addingGroup = true
+                    }
+                    if !groups.isEmpty {
+                        Button("Управление группами…", systemImage: "slider.horizontal.3") {
+                            showManageGroups = true
+                        }
                     }
                 } label: {
                     LabeledContent("Группа мышц", value: group ?? "Не указана")
@@ -333,18 +395,150 @@ private struct ExerciseForm: View {
                 }
                 .disabled(newGroup.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
+            .alert("Дубликат упражнения", isPresented: $duplicateAlert) {
+                Button("ОК", role: .cancel) {}
+            } message: {
+                Text("Упражнение с таким названием и группой мышц уже существует.")
+            }
+            .sheet(isPresented: $showManageGroups) {
+                MuscleGroupsSheet {
+                    groups = WorkoutStore.shared.loadMuscleGroups()
+                    if let current = group, !groups.contains(current) {
+                        group = WorkoutStore.shared.loadLibrary()
+                            .first(where: { $0.id == exercise?.id })?.muscleGroup
+                    }
+                    onGroupsChanged?()
+                }
+                .preferredColorScheme(.dark)
+            }
         }
     }
 
     private func save() {
         let store = WorkoutStore.shared
         if let exercise {
-            store.renameLibraryExercise(id: exercise.id, to: name, muscleGroup: group)
+            guard store.renameLibraryExercise(id: exercise.id, to: name, muscleGroup: group) else {
+                duplicateAlert = true
+                return
+            }
             guard let updated = store.loadLibrary().first(where: { $0.id == exercise.id }) else { return }
             onSave(updated)
         } else if let created = store.addLibraryExercise(named: name, muscleGroup: group) {
             onSave(created)
         }
         dismiss()
+    }
+}
+
+private struct MuscleGroupsSheet: View {
+    let onChange: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var groups: [String] = WorkoutStore.shared.loadMuscleGroups()
+    @State private var adding = false
+    @State private var newName = ""
+    @State private var renamingGroup: String?
+    @State private var renameText = ""
+    @State private var deletingGroup: String?
+    @State private var errorMessage: String?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if groups.isEmpty {
+                    Text("Групп мышц пока нет.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach(groups, id: \.self) { group in
+                    HStack {
+                        Text(group)
+                        Spacer()
+                        Menu {
+                            Button("Переименовать", systemImage: "pencil") {
+                                renameText = group
+                                renamingGroup = group
+                            }
+                            Button("Удалить", systemImage: "trash", role: .destructive) {
+                                deletingGroup = group
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Группы мышц")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Готово") { dismiss() }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Добавить", systemImage: "plus") {
+                        newName = ""
+                        adding = true
+                    }
+                }
+            }
+            .alert("Новая группа мышц", isPresented: $adding) {
+                TextField("Например, грудь", text: $newName)
+                    .textInputAutocapitalization(.never)
+                Button("Отмена", role: .cancel) {}
+                Button("Добавить") {
+                    if WorkoutStore.shared.addMuscleGroup(newName) != nil {
+                        groups = WorkoutStore.shared.loadMuscleGroups()
+                        onChange()
+                    }
+                }
+                .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .alert("Переименовать группу", isPresented: Binding(
+                get: { renamingGroup != nil },
+                set: { if !$0 { renamingGroup = nil } }
+            )) {
+                TextField("Новое название", text: $renameText)
+                    .textInputAutocapitalization(.never)
+                Button("Отмена", role: .cancel) { renamingGroup = nil }
+                Button("Сохранить") {
+                    if let old = renamingGroup {
+                        if WorkoutStore.shared.renameMuscleGroup(from: old, to: renameText) {
+                            groups = WorkoutStore.shared.loadMuscleGroups()
+                            onChange()
+                        } else {
+                            errorMessage = "Группа с таким названием уже существует или имя пустое."
+                        }
+                    }
+                    renamingGroup = nil
+                }
+                .disabled(renameText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .confirmationDialog(
+                "Удалить группу «\(deletingGroup ?? "")»?",
+                isPresented: Binding(
+                    get: { deletingGroup != nil },
+                    set: { if !$0 { deletingGroup = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button("Удалить", role: .destructive) {
+                    if let group = deletingGroup {
+                        WorkoutStore.shared.deleteMuscleGroup(group)
+                        groups = WorkoutStore.shared.loadMuscleGroups()
+                        onChange()
+                    }
+                    deletingGroup = nil
+                }
+            } message: {
+                Text("Группа будет убрана у упражнений в библиотеке. Записи в прошлых тренировках сохранятся.")
+            }
+            .alert("Группы мышц", isPresented: Binding(
+                get: { errorMessage != nil },
+                set: { if !$0 { errorMessage = nil } }
+            )) {
+                Button("ОК", role: .cancel) {}
+            } message: {
+                Text(errorMessage ?? "")
+            }
+        }
     }
 }

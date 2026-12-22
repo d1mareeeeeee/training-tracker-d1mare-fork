@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 import UniformTypeIdentifiers
 
 private struct WorkoutDocument: FileDocument {
@@ -66,7 +65,7 @@ struct SettingsView: View {
         .padding(20)
         .background(GlassCardSurface(cornerRadius: 30, palette: palette, style: designStyle,
                                      accentTop: palette.primaryGlow, accentBottom: palette.secondaryGlow))
-        .fileExporter(isPresented: $exporting, document: document, contentType: .json, defaultFilename: "backup.workouts.json") { result in
+        .fileExporter(isPresented: $exporting, document: document, contentType: .json, defaultFilename: "\(WorkoutDate.isoString()).workouts.json") { result in
             document = nil
             if case .failure(let error) = result { message = error.localizedDescription }
         }

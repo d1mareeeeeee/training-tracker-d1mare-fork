@@ -2,19 +2,18 @@ import SwiftUI
 
 struct TodayView: View {
     let sessions: [WorkoutSession]
+    let hasDraft: Bool
     let palette: ThemePalette
     let style: DesignStyle
     let onNewSession: () -> Void
     let onEditSession: (WorkoutSession) -> Void
     private var sortedSessions: [WorkoutSession] {
-        sessions.sorted { $0.date > $1.date }
+        sessions.reverseChronological
     }
 
     private var daysSinceLast: Int? {
-        guard let last = sortedSessions.first,
-              let date = Self.parseDate(last.date) else { return nil }
-        let cal = Calendar.current
-        return max(0, cal.dateComponents([.day], from: cal.startOfDay(for: date), to: cal.startOfDay(for: Date())).day ?? 0)
+        guard let last = sortedSessions.first else { return nil }
+        return WorkoutDate.daysSince(last.date)
     }
 
     var body: some View {
@@ -70,8 +69,14 @@ struct TodayView: View {
                 }
             }
 
+            if hasDraft {
+                Text("Есть незавершённая тренировка")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(palette.primaryGlow)
+            }
+
             Button(action: onNewSession) {
-                Label("Новая тренировка", systemImage: "plus")
+                Label(hasDraft ? "Продолжить тренировку" : "Новая тренировка", systemImage: hasDraft ? "play.fill" : "plus")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
@@ -101,7 +106,7 @@ struct TodayView: View {
         } label: {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(Self.displayDate(session.date))
+                    Text(WorkoutDate.displayDate(session.date))
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.white)
                     if !session.location.isEmpty {
@@ -152,20 +157,5 @@ struct TodayView: View {
                 endPoint: .bottomTrailing
             )
         }
-    }
-
-    static func parseDate(_ raw: String) -> Date? {
-        let df = DateFormatter()
-        df.dateFormat = "yyyy-MM-dd"
-        return df.date(from: raw)
-    }
-
-    /// "2026-12-15" -> "вт, 15 дек. 2026"
-    static func displayDate(_ raw: String) -> String {
-        guard let date = parseDate(raw) else { return raw }
-        let df = DateFormatter()
-        df.locale = Locale(identifier: "ru_RU")
-        df.dateFormat = "EEE, d MMM yyyy"
-        return df.string(from: date)
     }
 }

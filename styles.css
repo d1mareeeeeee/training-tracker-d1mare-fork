@@ -401,7 +401,13 @@ html, body {
   font-family: var(--font-mono);
   font-size: 12.5px;
   font-weight: 600;
+  line-height: 1.2;
   cursor: pointer;
+}
+
+.rest-timer-pill:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 2px;
 }
 
 .rest-timer-pill.running {
@@ -695,9 +701,26 @@ html, body {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
   margin-bottom: 10px;
   padding-bottom: 8px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.history-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.history-del {
+  padding: 0 6px;
+  line-height: 1;
+}
+
+.history-toggle {
+  width: 100%;
 }
 
 .history-date {

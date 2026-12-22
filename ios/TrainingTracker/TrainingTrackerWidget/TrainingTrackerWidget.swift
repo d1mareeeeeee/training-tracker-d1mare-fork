@@ -23,7 +23,7 @@ struct WorkoutProvider: TimelineProvider {
     }
 
     private func loadTimelineEntry() -> WorkoutEntryTimeline {
-        let last = WorkoutStore.shared.loadSessions().sorted(by: { $0.date < $1.date }).last
+        let last = WorkoutStore.shared.loadSessions().chronological.last
         let palette = WorkoutStore.shared.loadPalette()
         return WorkoutEntryTimeline(date: Date(), lastSession: last, palette: palette)
     }
@@ -58,10 +58,11 @@ struct TrainingTrackerWidgetView: View {
             }
 
             if let session = entry.lastSession {
-                Text(session.date)
-                    .font(.system(size: family == .systemSmall ? 16 : 18, weight: .semibold))
+                Text(WorkoutDate.displayDate(session.date))
+                    .font(.system(size: family == .systemSmall ? 14 : 16, weight: .semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
 
                 let limit = family == .systemSmall ? 3 : 4
                 VStack(spacing: 4) {
@@ -72,10 +73,11 @@ struct TrainingTrackerWidgetView: View {
                                 .foregroundStyle(.white.opacity(0.8))
                                 .lineLimit(1)
                             Spacer(minLength: 6)
-                            if let top = ex.sets.max(by: { $0.weight < $1.weight }) {
-                                Text("\(WorkoutStore.formatWeight(top.weight))×\(top.reps)")
+                            if let top = ex.sets.max(by: { ($0.weight, $0.reps) < ($1.weight, $1.reps) }) {
+                                Text(Self.formatTopSet(top, unit: ex.unit))
                                     .font(.system(size: 12, weight: .semibold, design: .monospaced))
                                     .foregroundStyle(.white)
+                                    .lineLimit(1)
                             }
                         }
                     }
@@ -122,6 +124,13 @@ struct TrainingTrackerWidgetView: View {
                 }
             }
         }
+    }
+
+    private static func formatTopSet(_ set: WorkoutSet, unit: String) -> String {
+        let repsText = set.partialReps > 0 ? "\(set.reps):\(set.partialReps)" : "\(set.reps)"
+        guard set.weight > 0 else { return "\(repsText) повт." }
+        let weightText = WorkoutStore.formatWeight(set.weight)
+        return unit == WeightUnit.lb ? "\(weightText) фнт×\(repsText)" : "\(weightText)×\(repsText)"
     }
 }
 

@@ -121,6 +121,114 @@ enum WeightUnit {
     static let kg = "кг"
     static let lb = "фнт"
     static let all = [kg, lb]
+    static let lbToKg = 0.4536
+
+    static func convert(_ weight: Double, from: String, to: String) -> Double {
+        guard from != to, weight.isFinite else { return weight }
+        let raw: Double
+        if from == lb && to == kg {
+            raw = weight * lbToKg
+        } else if from == kg && to == lb {
+            raw = weight / lbToKg
+        } else {
+            return weight
+        }
+        return (raw * 100).rounded() / 100
+    }
+}
+
+enum WorkoutDate {
+    private static let lock = NSLock()
+
+    private static var gregorian: Calendar {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = .current
+        return cal
+    }
+
+    private static let displayFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.calendar = Calendar(identifier: .gregorian)
+        df.locale = Locale(identifier: "ru_RU")
+        df.dateFormat = "EEE, d MMM yyyy"
+        return df
+    }()
+
+    private static let shortFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.calendar = Calendar(identifier: .gregorian)
+        df.locale = Locale(identifier: "ru_RU")
+        df.dateFormat = "d MMM"
+        return df
+    }()
+
+    private static let headerFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.calendar = Calendar(identifier: .gregorian)
+        df.locale = Locale(identifier: "ru_RU")
+        df.dateFormat = "d MMMM"
+        return df
+    }()
+
+    static func isoString(from date: Date = Date()) -> String {
+        let parts = gregorian.dateComponents([.year, .month, .day], from: date)
+        guard let y = parts.year, let m = parts.month, let d = parts.day else {
+            return "1970-01-01"
+        }
+        return String(format: "%04d-%02d-%02d", y, m, d)
+    }
+
+    static func parseISO(_ raw: String) -> Date? {
+        let bytes = Array(raw.utf8)
+        guard bytes.count == 10, bytes[4] == 45, bytes[7] == 45 else { return nil }
+        for idx in [0, 1, 2, 3, 5, 6, 8, 9] {
+            guard bytes[idx] >= 48 && bytes[idx] <= 57 else { return nil }
+        }
+        guard let year = Int(raw.prefix(4)),
+              let month = Int(raw.dropFirst(5).prefix(2)),
+              let day = Int(raw.dropFirst(8).prefix(2)),
+              (1...9999).contains(year),
+              (1...12).contains(month),
+              (1...31).contains(day) else { return nil }
+        var comps = DateComponents()
+        comps.year = year
+        comps.month = month
+        comps.day = day
+        guard let date = gregorian.date(from: comps),
+              isoString(from: date) == raw else { return nil }
+        return date
+    }
+
+    static func daysSince(_ iso: String, relativeTo now: Date = Date()) -> Int? {
+        guard let date = parseISO(iso) else { return nil }
+        let cal = gregorian
+        return max(0, cal.dateComponents([.day], from: cal.startOfDay(for: date), to: cal.startOfDay(for: now)).day ?? 0)
+    }
+
+    /// "2026-12-15" -> "вт, 15 дек. 2026"
+    static func displayDate(_ raw: String) -> String {
+        guard let date = parseISO(raw) else { return raw }
+        lock.lock()
+        defer { lock.unlock() }
+        return displayFormatter.string(from: date)
+    }
+
+    static func shortMonthDay(_ date: Date) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return shortFormatter.string(from: date)
+    }
+
+    static func shortMonthDay(_ raw: String) -> String {
+        guard let date = parseISO(raw) else { return raw }
+        return shortMonthDay(date)
+    }
+
+    static func headerDate(_ date: Date = Date()) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return headerFormatter.string(from: date)
+    }
 }
 
 struct WorkoutEntry: Codable, Hashable {
@@ -162,7 +270,7 @@ struct WorkoutEntry: Codable, Hashable {
 
 struct WorkoutSession: Codable, Identifiable, Hashable {
     let id: String
-    let date: String
+    var date: String
     var dayId: String
     var dayTitle: String
     var note: String
@@ -228,7 +336,7 @@ struct WorkoutSession: Codable, Identifiable, Hashable {
 
     var totalVolumeKg: Double {
         entries.reduce(0) { sum, entry in
-            let factor = entry.unit == WeightUnit.lb ? 0.4536 : 1.0
+            let factor = entry.unit == WeightUnit.lb ? WeightUnit.lbToKg : 1.0
             return sum + entry.sets.reduce(0) { $0 + $1.weight * factor * Double($1.reps) }
         }
     }
@@ -240,6 +348,20 @@ struct WorkoutSession: Codable, Identifiable, Hashable {
         case "legs+shoulders": return "Legs + Shoulders"
         default: return split
         }
+    }
+}
+
+extension Collection where Element == WorkoutSession {
+    /// Oldest first; preserves array (creation) order within the same calendar date.
+    var chronological: [WorkoutSession] {
+        enumerated()
+            .sorted { ($0.element.date, $0.offset) < ($1.element.date, $1.offset) }
+            .map(\.element)
+    }
+
+    /// Newest first; same-day workouts appear in reverse creation order (latest first).
+    var reverseChronological: [WorkoutSession] {
+        Array(chronological.reversed())
     }
 }
 
@@ -291,10 +413,6 @@ final class WorkoutStore {
         return val > 0 ? val : 90
     }
 
-    func saveRestSeconds(_ seconds: Int) {
-        defaults.set(seconds, forKey: restSecondsKey)
-    }
-
     func loadMuscleGroups() -> [String] {
         defaults.stringArray(forKey: muscleGroupsKey) ?? []
     }
@@ -308,6 +426,58 @@ final class WorkoutStore {
         }
         defaults.set(groups + [name], forKey: muscleGroupsKey)
         return name
+    }
+
+    /// Renames a muscle group across the group list, library, past sessions, and open draft.
+    /// Returns false if the new name is empty or collides with another existing group.
+    @discardableResult
+    func renameMuscleGroup(from oldName: String, to rawNewName: String) -> Bool {
+        let newName = rawNewName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !newName.isEmpty else { return false }
+        var groups = loadMuscleGroups()
+        guard let idx = groups.firstIndex(of: oldName) else { return false }
+        let collides = groups.enumerated().contains { offset, existing in
+            offset != idx && existing.caseInsensitiveCompare(newName) == .orderedSame
+        }
+        guard !collides else { return false }
+        groups[idx] = newName
+        defaults.set(groups, forKey: muscleGroupsKey)
+
+        var library = loadLibrary()
+        for i in library.indices where library[i].muscleGroup == oldName {
+            library[i].muscleGroup = newName
+        }
+        saveLibrary(library)
+
+        var sessions = loadSessions()
+        for s in sessions.indices {
+            for e in sessions[s].entries.indices where sessions[s].entries[e].muscleGroup == oldName {
+                sessions[s].entries[e].muscleGroup = newName
+            }
+        }
+        saveSessions(sessions)
+
+        if var draft = loadFreeSessionDraft() {
+            for e in draft.entries.indices where draft.entries[e].muscleGroup == oldName {
+                draft.entries[e].muscleGroup = newName
+            }
+            saveFreeSessionDraft(draft)
+        }
+        return true
+    }
+
+    /// Deletes a muscle group from the list and clears it from library exercises.
+    /// Past workout records keep their labels intact (matching deleteLocation).
+    func deleteMuscleGroup(_ name: String) {
+        var groups = loadMuscleGroups()
+        groups.removeAll { $0 == name }
+        defaults.set(groups, forKey: muscleGroupsKey)
+
+        var library = loadLibrary()
+        for i in library.indices where library[i].muscleGroup == name {
+            library[i].muscleGroup = nil
+        }
+        saveLibrary(library)
     }
 
     func migrateMuscleGroupsIfNeeded() {
@@ -373,11 +543,24 @@ final class WorkoutStore {
     }
 
     /// Renames a library exercise and updates its name in past workouts and the open draft.
-    func renameLibraryExercise(id: String, to rawName: String, muscleGroup: String?) {
+    /// Returns false if the name is empty, the item does not exist, or a duplicate (name, muscleGroup) exists.
+    @discardableResult
+    func renameLibraryExercise(id: String, to rawName: String, muscleGroup: String?) -> Bool {
         let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
+        guard !name.isEmpty else { return false }
         var library = loadLibrary()
-        guard let idx = library.firstIndex(where: { $0.id == id }) else { return }
+        guard let idx = library.firstIndex(where: { $0.id == id }) else { return false }
+        let duplicate = library.contains { item in
+            guard item.id != id else { return false }
+            let sameGroup: Bool
+            switch (item.muscleGroup, muscleGroup) {
+            case (nil, nil): sameGroup = true
+            case let (a?, b?): sameGroup = a.caseInsensitiveCompare(b) == .orderedSame
+            default: sameGroup = false
+            }
+            return sameGroup && item.name.compare(name, options: .caseInsensitive) == .orderedSame
+        }
+        guard !duplicate else { return false }
         library[idx].name = name
         library[idx].muscleGroup = muscleGroup
         saveLibrary(library)
@@ -398,6 +581,7 @@ final class WorkoutStore {
             }
             saveFreeSessionDraft(draft)
         }
+        return true
     }
 
     /// Removes an exercise from the library. Past workouts keep their records.
@@ -461,16 +645,31 @@ final class WorkoutStore {
                 var entries: [WorkoutEntry] = []
                 for var entry in session.entries {
                     if ids.contains(entry.key) || matches(entry.name) {
-                        if key == nil { key = entry.key }
-                        entry.key = key ?? entry.key
+                        let originalKey = entry.key
+                        if key == nil { key = originalKey }
+                        let targetKey = key ?? originalKey
                         entry.name = full
                         entry.muscleGroup = group ?? entry.muscleGroup
-                        if let i = entries.firstIndex(where: { $0.key == entry.key && $0.unit == entry.unit }) {
+                        if let i = entries.firstIndex(where: { $0.key == targetKey && $0.unit == entry.unit }) {
                             entries[i].sets += entry.sets
                             if !entry.note.isEmpty && entry.note != entries[i].note {
                                 entries[i].note = [entries[i].note, entry.note].filter { !$0.isEmpty }.joined(separator: "\n")
                             }
                             continue
+                        } else if entries.contains(where: { $0.key == targetKey }) {
+                            // Different unit already occupies targetKey; preserve a unique key.
+                            var uniqueKey = originalKey
+                            if uniqueKey == targetKey || entries.contains(where: { $0.key == uniqueKey }) {
+                                uniqueKey = "\(targetKey)-\(entry.unit)"
+                                var suffix = 2
+                                while entries.contains(where: { $0.key == uniqueKey }) {
+                                    uniqueKey = "\(targetKey)-\(entry.unit)-\(suffix)"
+                                    suffix += 1
+                                }
+                            }
+                            entry.key = uniqueKey
+                        } else {
+                            entry.key = targetKey
                         }
                     }
                     entries.append(entry)
@@ -540,6 +739,11 @@ final class WorkoutStore {
         defaults.set(locations, forKey: locationsKey)
     }
 
+    func hasActiveDraft() -> Bool {
+        guard let draft = loadFreeSessionDraft() else { return false }
+        return !draft.entries.isEmpty || !draft.location.isEmpty || !draft.note.isEmpty
+    }
+
     func loadFreeSessionDraft() -> WorkoutSession? {
         guard let data = defaults.data(forKey: freeSessionDraftKey) else { return nil }
         return try? JSONDecoder().decode(WorkoutSession.self, from: data)
@@ -556,7 +760,19 @@ final class WorkoutStore {
     }
 
     static func formatWeight(_ w: Double) -> String {
-        w.truncatingRemainder(dividingBy: 1) == 0 ? String(Int(w)) : String(format: "%.1f", w)
+        guard w.isFinite else { return "0" }
+        if abs(w) >= 1e12 {
+            return String(format: "%.0f", w == 0 ? 0 : w)
+        }
+        let scaled = (w * 100).rounded()
+        let normalized = scaled == 0 ? 0.0 : scaled / 100
+        if scaled.truncatingRemainder(dividingBy: 100) == 0 {
+            return String(format: "%.0f", normalized)
+        } else if scaled.truncatingRemainder(dividingBy: 10) == 0 {
+            return String(format: "%.1f", normalized)
+        } else {
+            return String(format: "%.2f", normalized)
+        }
     }
 
     static let initialSessions: [WorkoutSession] = []
@@ -609,12 +825,38 @@ extension WorkoutStore {
         }
         func mapped(_ source: WorkoutSession) -> WorkoutSession {
             var session = source
-            for i in session.entries.indices {
-                guard let item = mapping[session.entries[i].key] else { continue }
-                session.entries[i].key = item.id
-                session.entries[i].name = item.name
-                session.entries[i].muscleGroup = item.muscleGroup
+            var mergedEntries: [WorkoutEntry] = []
+            for var entry in session.entries {
+                let originalKey = entry.key
+                if let item = mapping[entry.key] {
+                    entry.name = item.name
+                    entry.muscleGroup = item.muscleGroup
+                    if let existingIndex = mergedEntries.firstIndex(where: { $0.key == item.id && $0.unit == entry.unit }) {
+                        mergedEntries[existingIndex].sets += entry.sets
+                        if !entry.note.isEmpty && entry.note != mergedEntries[existingIndex].note {
+                            mergedEntries[existingIndex].note = [mergedEntries[existingIndex].note, entry.note]
+                                .filter { !$0.isEmpty }
+                                .joined(separator: "\n")
+                        }
+                        continue
+                    } else if mergedEntries.contains(where: { $0.key == item.id }) {
+                        var uniqueKey = originalKey
+                        if uniqueKey == item.id || mergedEntries.contains(where: { $0.key == uniqueKey }) {
+                            uniqueKey = "\(item.id)-\(entry.unit)"
+                            var suffix = 2
+                            while mergedEntries.contains(where: { $0.key == uniqueKey }) {
+                                uniqueKey = "\(item.id)-\(entry.unit)-\(suffix)"
+                                suffix += 1
+                            }
+                        }
+                        entry.key = uniqueKey
+                    } else {
+                        entry.key = item.id
+                    }
+                }
+                mergedEntries.append(entry)
             }
+            session.entries = mergedEntries
             session.location = result.locations.first { $0.lowercased() == source.location.lowercased() } ?? source.location
             return session
         }
@@ -643,8 +885,8 @@ extension WorkoutStore {
         guard let header = try? decoder.decode(Header.self, from: data) else { throw BackupError.invalidData }
         guard header.version == 1 else { throw BackupError.unsupportedVersion }
         guard let incoming = try? decoder.decode(Backup.self, from: data) else { throw BackupError.invalidData }
-        let backup = mode == .merge ? merging(incoming) : incoming
         try validate(incoming)
+        let backup = mode == .merge ? merging(incoming) : incoming
         if mode == .merge { try validate(backup) }
         saveSessions(backup.sessions)
         saveLibrary(backup.library)
@@ -654,9 +896,6 @@ extension WorkoutStore {
     }
 
     private func validate(_ backup: Backup) throws {
-        let dates = DateFormatter()
-        dates.locale = Locale(identifier: "en_US_POSIX")
-        dates.dateFormat = "yyyy-MM-dd"
         var ids = Set<String>()
         var keys = Set<String>()
         for item in backup.library {
@@ -665,14 +904,16 @@ extension WorkoutStore {
         for session in backup.sessions + (backup.draft.map { [$0] } ?? []) {
             guard !session.id.isEmpty, ids.insert(session.id).inserted,
                   !session.entries.isEmpty || session.id == backup.draft?.id,
-                  let date = dates.date(from: session.date), dates.string(from: date) == session.date else {
+                  WorkoutDate.parseISO(session.date) != nil else {
                 throw BackupError.invalidData
             }
             var exercises = Set<String>()
             for entry in session.entries {
                 guard !entry.key.isEmpty, !entry.name.isEmpty, exercises.insert(entry.key).inserted,
                       WeightUnit.all.contains(entry.unit), entry.sets.allSatisfy({
-                          $0.weight >= 0 && $0.weight < Double(Int.max) && $0.reps >= 0 && $0.partialReps >= 0 && abs($0.rir ?? 0) < Double(Int.max)
+                          $0.weight.isFinite && $0.weight >= 0 && $0.weight < Double(Int.max)
+                              && $0.reps >= 0 && $0.partialReps >= 0
+                              && ($0.rir ?? 0).isFinite && abs($0.rir ?? 0) < Double(Int.max)
                       }) else { throw BackupError.invalidData }
             }
         }

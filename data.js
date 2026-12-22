@@ -82,24 +82,37 @@
       const sets = prevEntry.sets;
       const weights = sets.map((s) => s.w);
       const minReps = Math.min(...sets.map((s) => s.r));
+      const minWeight = Math.min(...weights);
       const lastWeight = weights[weights.length - 1];
       const maxWeight = Math.max(...weights);
       const noteText = (prevEntry.note || '').toLowerCase();
       const hadFormReset = noteText.includes('deload') || noteText.includes('dropped') || noteText.includes('form') || noteText.includes('shallow');
-      const allClean = minReps >= ex.targetReps && !noteText.includes('shallow') && !noteText.includes('cheating');
+      const hadFatigue = noteText.includes('poor sleep');
+      const hadWeightDrop = minWeight < maxWeight;
+      const allClean =
+        sets.length >= ex.targetSets &&
+        minReps >= ex.targetReps &&
+        !hadWeightDrop &&
+        !hadFormReset &&
+        !hadFatigue &&
+        !noteText.includes('cheating');
 
       let targetWeight = lastWeight;
       let status = 'hold';
       let rationale = 'Lock in form';
 
       if (noteText.includes('shallow')) {
-        targetWeight = Math.max(20, lastWeight - ex.step);
+        targetWeight = Math.max(0, roundWeight(lastWeight - ex.step));
         status = 'reset';
         rationale = 'Drop for depth';
       } else if (hadFormReset) {
         targetWeight = lastWeight;
         status = 'hold';
         rationale = 'Hold after deload';
+      } else if (hadFatigue) {
+        targetWeight = maxWeight;
+        status = 'hold';
+        rationale = 'Hold (poor sleep)';
       } else if (allClean) {
         targetWeight = roundWeight(lastWeight + ex.step);
         status = 'up';
@@ -138,11 +151,13 @@
     let currentWeight = null;
 
     for (const tok of tokens) {
-      if (tok.includes('x') || tok.includes('*')) {
-        const [wStr, rStr] = tok.toLowerCase().replace('*', 'x').split('x');
-        const w = parseFloat(wStr);
-        const r = parseInt(rStr, 10);
-        if (!Number.isNaN(w) && !Number.isNaN(r) && r > 0) {
+      const lower = tok.toLowerCase();
+      if (lower.includes('x') || lower.includes('*')) {
+        const parts = lower.replace('*', 'x').split('x');
+        if (parts.length !== 2) continue;
+        const w = parseFloat(parts[0]);
+        const r = parseInt(parts[1], 10);
+        if (!Number.isNaN(w) && w >= 0 && !Number.isNaN(r) && r > 0) {
           currentWeight = w;
           sets.push({ w, r });
         }
@@ -150,14 +165,25 @@
       }
 
       const num = parseFloat(tok);
-      if (Number.isNaN(num)) continue;
+      if (Number.isNaN(num) || num < 0) continue;
 
       if (currentWeight === null) {
         currentWeight = num;
-      } else if (tok.includes('.') || num > 25 || (num >= 20 && sets.length > 0 && currentWeight >= 20 && num !== sets[sets.length - 1].r && Math.abs(num - currentWeight) <= 20 && num >= 15)) {
+      } else if (
+        tok.includes('.') ||
+        num > 30 ||
+        (num >= 20 &&
+          sets.length > 0 &&
+          currentWeight >= 20 &&
+          num !== sets[sets.length - 1].r &&
+          Math.abs(num - currentWeight) <= 20)
+      ) {
         currentWeight = num;
       } else {
-        sets.push({ w: currentWeight, r: Math.round(num) });
+        const r = Math.round(num);
+        if (r > 0) {
+          sets.push({ w: currentWeight, r });
+        }
       }
     }
 

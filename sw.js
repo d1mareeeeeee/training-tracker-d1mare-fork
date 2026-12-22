@@ -1,4 +1,4 @@
-const CACHE_NAME = 'trainingtracker-v1';
+const CACHE_NAME = 'trainingtracker-v2';
 const ASSETS = [
   './',
   './index.html',
@@ -6,6 +6,7 @@ const ASSETS = [
   './app.js',
   './data.js',
   './manifest.webmanifest',
+  './icons/apple-touch-icon.png',
   './icons/icon-192.svg',
   './icons/icon-512.svg'
 ];
@@ -28,11 +29,12 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  const isSameOrigin = new URL(event.request.url).origin === self.location.origin;
   event.respondWith(
     caches.match(event.request).then((cached) => {
       const fetchPromise = fetch(event.request)
         .then((response) => {
-          if (response && response.status === 200) {
+          if (isSameOrigin && response && response.status === 200) {
             const copy = response.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
           }

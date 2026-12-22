@@ -53,11 +53,9 @@ struct FreeSessionView: View {
         self.style = style
         self.onFinish = onFinish
 
-        let df = DateFormatter()
-        df.dateFormat = "yyyy-MM-dd"
         let initial = existing ?? WorkoutStore.shared.loadFreeSessionDraft() ?? WorkoutSession(
             id: UUID().uuidString,
-            date: df.string(from: Date()),
+            date: WorkoutDate.isoString(),
             dayId: Self.dayId,
             dayTitle: Self.dayTitle,
             note: "",
@@ -75,6 +73,8 @@ struct FreeSessionView: View {
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 12) {
                         locationPicker
+                        datePickerRow
+                        sessionNoteField
 
                         if session.entries.isEmpty {
                             emptyState
@@ -88,11 +88,12 @@ struct FreeSessionView: View {
                     .padding(.top, 8)
                     .padding(.bottom, 110)
                 }
+                .scrollDismissesKeyboard(.interactively)
 
                 addButton
                     .padding(.bottom, 20)
             }
-            .navigationTitle(isEditingPast ? TodayView.displayDate(session.date) : Self.dayTitle)
+            .navigationTitle(isEditingPast ? WorkoutDate.displayDate(session.date) : Self.dayTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -158,14 +159,24 @@ struct FreeSessionView: View {
             isPresented: $confirmPendingOnFinish,
             titleVisibility: .visible
         ) {
-            Button("Убрать их и сохранить", role: .destructive) {
-                commitFinish(dropPending: true)
+            if dropsAllEntriesIfPendingRemoved {
+                Button("Удалить тренировку", role: .destructive) {
+                    deleteSessionAndDismiss()
+                }
+            } else {
+                Button("Убрать их и сохранить", role: .destructive) {
+                    commitFinish(dropPending: true)
+                }
             }
             Button("Сохранить как есть") {
                 commitFinish(dropPending: false)
             }
         } message: {
-            Text("Подходы с красной обводкой скопированы и не менялись.")
+            Text(
+                dropsAllEntriesIfPendingRemoved
+                    ? "Все подходы скопированы и не менялись. Если убрать их, тренировка будет пустой."
+                    : "Подходы с красной обводкой скопированы и не менялись."
+            )
         }
         .onChange(of: session) { _, newValue in
             guard !isEditingPast else { return }
@@ -218,6 +229,49 @@ struct FreeSessionView: View {
             .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.18), lineWidth: 0.85))
         }
+    }
+
+    private var dateBinding: Binding<Date> {
+        Binding(
+            get: { WorkoutDate.parseISO(session.date) ?? Date() },
+            set: { session.date = WorkoutDate.isoString(from: $0) }
+        )
+    }
+
+    private var datePickerRow: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "calendar")
+                .foregroundStyle(palette.primaryGlow)
+            Text("Дата")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
+            Spacer()
+            DatePicker("Дата тренировки", selection: dateBinding, displayedComponents: .date)
+                .labelsHidden()
+                .environment(\.locale, Locale(identifier: "ru_RU"))
+                .tint(palette.primaryGlow)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.18), lineWidth: 0.85))
+    }
+
+    private var sessionNoteField: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "note.text")
+                .foregroundStyle(palette.primaryGlow)
+                .padding(.top, 2)
+            TextField("Заметка к тренировке", text: $session.note, axis: .vertical)
+                .textInputAutocapitalization(.never)
+                .lineLimit(1...4)
+                .font(.system(size: 14))
+                .foregroundStyle(.white)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.18), lineWidth: 0.85))
     }
 
     private var emptyState: some View {
@@ -283,23 +337,25 @@ struct FreeSessionView: View {
                         .foregroundStyle(.white.opacity(0.4))
                 }
 
-                VStack(alignment: .leading, spacing: 3) {
-                    SetTableRow(number: "№", weight: "Вес", reps: "Повт.", rir: "RIR")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    ForEach(Array(entry.sets.enumerated()), id: \.offset) { idx, set in
-                        SetTableRow(number: String(idx + 1),
-                                    weight: set.weight > 0 ? "\(WorkoutStore.formatWeight(set.weight)) \(entry.unit)" : "—",
-                                    reps: set.partialReps > 0 ? "\(set.reps):\(set.partialReps)" : String(set.reps),
-                                    rir: set.rir.map(WorkoutStore.formatWeight) ?? "")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(palette.primaryGlow)
-                            .padding(.vertical, 3)
-                            .overlay {
-                                if let state = set.copyState {
-                                    RoundedRectangle(cornerRadius: 7).stroke(state.outlineColor, lineWidth: 1.4)
+                if !entry.sets.isEmpty {
+                    VStack(alignment: .leading, spacing: 3) {
+                        SetTableRow(number: "№", weight: "Вес", reps: "Повт.", rir: "RIR")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        ForEach(Array(entry.sets.enumerated()), id: \.offset) { idx, set in
+                            SetTableRow(number: String(idx + 1),
+                                        weight: set.weight > 0 ? "\(WorkoutStore.formatWeight(set.weight)) \(entry.unit)" : "—",
+                                        reps: set.partialReps > 0 ? "\(set.reps):\(set.partialReps)" : String(set.reps),
+                                        rir: set.rir.map(WorkoutStore.formatWeight) ?? "")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(palette.primaryGlow)
+                                .padding(.vertical, 3)
+                                .overlay {
+                                    if let state = set.copyState {
+                                        RoundedRectangle(cornerRadius: 7).stroke(state.outlineColor, lineWidth: 1.4)
+                                    }
                                 }
-                            }
+                        }
                     }
                 }
 
@@ -357,7 +413,7 @@ struct FreeSessionView: View {
 
         // Prefill one set with the last logged weight/reps for this exercise.
         let lastEntry = sessions
-            .sorted(by: { $0.date > $1.date })
+            .reverseChronological
             .compactMap { $0.entries.first(where: { $0.key == picked.id }) }
             .first
         let lastSet = lastEntry?.sets.last
@@ -400,6 +456,21 @@ struct FreeSessionView: View {
         session.entries.reduce(0) { $0 + $1.sets.filter { $0.copyState == .pending }.count }
     }
 
+    private var dropsAllEntriesIfPendingRemoved: Bool {
+        session.entries.allSatisfy { entry in
+            !entry.sets.isEmpty && entry.sets.allSatisfy { $0.copyState == .pending }
+        }
+    }
+
+    private func deleteSessionAndDismiss() {
+        if isEditingPast {
+            onDeletePast?()
+        } else {
+            WorkoutStore.shared.saveFreeSessionDraft(nil)
+        }
+        dismiss()
+    }
+
     private func finish() {
         guard !session.entries.isEmpty else { return }
         if pendingSetCount > 0 {
@@ -412,6 +483,7 @@ struct FreeSessionView: View {
     /// Clears copy marks (and optionally drops untouched copied sets), then saves.
     private func commitFinish(dropPending: Bool) {
         var result = session
+        result.note = result.note.trimmingCharacters(in: .whitespacesAndNewlines)
         for i in result.entries.indices {
             if dropPending {
                 result.entries[i].sets.removeAll { $0.copyState == .pending }
@@ -424,7 +496,10 @@ struct FreeSessionView: View {
         for i in result.entries.indices.reversed() where result.entries[i].sets.isEmpty && !session.entries[i].sets.isEmpty {
             Self.removeEntry(at: i, from: &result.entries)
         }
-        guard !result.entries.isEmpty else { return }
+        guard !result.entries.isEmpty else {
+            deleteSessionAndDismiss()
+            return
+        }
 
         if !isEditingPast {
             WorkoutStore.shared.saveFreeSessionDraft(nil)
@@ -529,10 +604,8 @@ private struct ExerciseEntryEditor: View {
                 }
 
                 Section {
-                    ForEach($sets) { $item in
-                        if let idx = sets.firstIndex(where: { $0.id == item.id }) {
-                            SetRow(number: idx + 1, set: $item.value, focused: $focused)
-                        }
+                    ForEach(Array(zip(sets.indices, $sets)), id: \.1.id) { idx, binding in
+                        SetRow(number: idx + 1, set: binding.value, focused: $focused)
                     }
                     .onDelete { sets.remove(atOffsets: $0) }
 
@@ -588,7 +661,7 @@ private struct ExerciseEntryEditor: View {
                         save()
                     }
                     .fontWeight(.semibold)
-                    .disabled(sets.isEmpty)
+                    .disabled(sets.isEmpty && note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
@@ -604,7 +677,10 @@ private struct ExerciseEntryEditor: View {
         var entry = target.entry
         entry.sets = sets.map {
             var s = $0.value
-            s.weight = (s.weight * 10).rounded() / 10
+            let clamped = s.weight.isFinite ? min(SetRow.maxWeight, max(0, s.weight)) : 0
+            s.weight = (clamped * 100).rounded() / 100
+            s.reps = min(SetRow.maxReps, max(0, s.reps))
+            s.partialReps = min(SetRow.maxReps, max(0, s.partialReps))
             return s
         }
         entry.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -634,6 +710,8 @@ private struct SetColumnsHeader: View {
 
 private struct SetRow: View {
     static let rirOptions: [Double] = [-1, -0.5, 0, 0.5, 1, 1.5, 2, 3]
+    static let maxWeight: Double = 10_000
+    static let maxReps: Int = 10_000
 
     let number: Int
     @Binding var set: WorkoutSet
@@ -670,17 +748,25 @@ private struct SetRow: View {
             .buttonStyle(.borderless)
             .disabled(set.copyState == nil)
 
-            NumberField(value: tracked.weight, allowsDecimal: true, focused: focused)
+            NumberField(value: tracked.weight, allowsDecimal: true, maxValue: Self.maxWeight, focused: focused)
 
             NumberField(
-                value: Binding(get: { Double(set.reps) }, set: { tracked.wrappedValue.reps = max(0, Int($0)) }),
+                value: Binding(
+                    get: { Double(set.reps) },
+                    set: { tracked.wrappedValue.reps = Self.clampReps($0) }
+                ),
                 allowsDecimal: false,
+                maxValue: Double(Self.maxReps),
                 focused: focused
             )
 
             NumberField(
-                value: Binding(get: { Double(set.partialReps) }, set: { tracked.wrappedValue.partialReps = max(0, Int($0)) }),
+                value: Binding(
+                    get: { Double(set.partialReps) },
+                    set: { tracked.wrappedValue.partialReps = Self.clampReps($0) }
+                ),
                 allowsDecimal: false,
+                maxValue: Double(Self.maxReps),
                 focused: focused
             )
 
@@ -706,12 +792,18 @@ private struct SetRow: View {
             }
         }
     }
+
+    private static func clampReps(_ raw: Double) -> Int {
+        guard raw.isFinite else { return 0 }
+        return Int(min(Double(maxReps), max(0, raw.rounded(.towardZero))))
+    }
 }
 
-/// Text field bound to a number; parses as you type so values are never lost on save.
+/// Text field bound to a non-negative number; sanitizes and clamps input as you type so values are never lost or crash.
 private struct NumberField: View {
     @Binding var value: Double
     let allowsDecimal: Bool
+    let maxValue: Double
     var focused: FocusState<Bool>.Binding
 
     @State private var text = ""
@@ -725,12 +817,46 @@ private struct NumberField: View {
             .frame(maxWidth: .infinity, minHeight: 34)
             .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .onAppear {
-                text = value == 0 ? "" : WorkoutStore.formatWeight(value)
+                text = format(value)
             }
             .onChange(of: text) { _, newValue in
-                let normalized = newValue.replacingOccurrences(of: ",", with: ".")
-                let parsed = Double(normalized) ?? 0
-                if parsed != value { value = parsed }
+                let sanitized = sanitize(newValue)
+                let normalized = sanitized.replacingOccurrences(of: ",", with: ".")
+                let parsed = normalized.isEmpty ? 0 : (Double(normalized) ?? 0)
+                if parsed > maxValue {
+                    if value != maxValue { value = maxValue }
+                    let cappedText = WorkoutStore.formatWeight(maxValue)
+                    if text != cappedText { text = cappedText }
+                } else {
+                    if sanitized != newValue { text = sanitized }
+                    if parsed != value { value = parsed }
+                }
             }
+            .onChange(of: value) { _, newValue in
+                let normalized = text.replacingOccurrences(of: ",", with: ".")
+                let currentParsed = normalized.isEmpty ? 0 : (Double(normalized) ?? 0)
+                if currentParsed != newValue {
+                    text = format(newValue)
+                }
+            }
+    }
+
+    private func format(_ number: Double) -> String {
+        guard number.isFinite, number > 0 else { return "" }
+        return WorkoutStore.formatWeight(min(maxValue, number))
+    }
+
+    private func sanitize(_ raw: String) -> String {
+        var result = ""
+        var hasSeparator = false
+        for ch in raw {
+            if ch.isASCII && ch.isNumber {
+                result.append(ch)
+            } else if allowsDecimal && !hasSeparator && (ch == "." || ch == ",") {
+                hasSeparator = true
+                result.append(ch)
+            }
+        }
+        return result
     }
 }

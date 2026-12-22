@@ -5,9 +5,10 @@ struct ProgressViewScreen: View {
     let palette: ThemePalette
     let style: DesignStyle
     let onQuickLog: () -> Void
+    let onEditSession: (WorkoutSession) -> Void
 
     private var sorted: [WorkoutSession] {
-        sessions.sorted { $0.date < $1.date }
+        sessions.chronological
     }
 
     private var lastVolumeTons: String {
@@ -24,15 +25,9 @@ struct ProgressViewScreen: View {
         return "\(pct >= 0 ? "+" : "")\(pct)%"
     }
 
-    private var daysRest: Int {
-        guard let last = sorted.last else { return 0 }
-        let df = DateFormatter()
-        df.dateFormat = "yyyy-MM-dd"
-        guard let date = df.date(from: last.date) else { return 0 }
-        let cal = Calendar.current
-        let startLast = cal.startOfDay(for: date)
-        let startNow = cal.startOfDay(for: Date())
-        return max(0, cal.dateComponents([.day], from: startLast, to: startNow).day ?? 0)
+    private var daysRest: Int? {
+        guard let last = sorted.last else { return nil }
+        return WorkoutDate.daysSince(last.date)
     }
 
     private var sessionsThisWeek: Int {
@@ -96,9 +91,9 @@ struct ProgressViewScreen: View {
 
                     LuminousMetricPill(
                         title: "Отдых",
-                        value: "\(daysRest)",
-                        unit: "дн.",
-                        delta: daysRest == 0 ? "Сегодня" : "Готов",
+                        value: daysRest.map(String.init) ?? "—",
+                        unit: daysRest == nil ? "" : "дн.",
+                        delta: daysRest == nil ? "Нет зап." : (daysRest == 0 ? "Сегодня" : "Готов"),
                         colors: [palette.secondaryGlow, Color(red: 0.96, green: 0.74, blue: 0.38)],
                         style: style
                     )
@@ -221,62 +216,96 @@ struct ProgressViewScreen: View {
     }
 
     private func sessionHistoryCard(_ session: WorkoutSession) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(session.date)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(palette.primaryGlow)
-                Spacer()
-                Text(session.dayTitle)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-            }
+        var seenGroups = Set<String>()
+        let groups = session.entries.compactMap(\.muscleGroup).filter { seenGroups.insert($0).inserted }
+        let trailingLabel = !session.location.isEmpty ? session.location : groups.joined(separator: " · ")
 
-            if !session.note.isEmpty {
-                Text(session.note)
-                    .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.55))
-            }
-
-            Divider().overlay(Color.white.opacity(0.08))
-
-            ForEach(Array(session.entries.enumerated()), id: \.offset) { _, entry in
+        return Button {
+            onEditSession(session)
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(entry.displayName)
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.68))
-                        .lineLimit(1)
-                    Spacer(minLength: 6)
-                    Text(entry.sets.map { "\(WorkoutStore.formatWeight($0.weight))×\($0.reps)" }.joined(separator: "  "))
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.white)
-                        .multilineTextAlignment(.trailing)
+                    Text(WorkoutDate.displayDate(session.date))
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(palette.primaryGlow)
+                    Spacer()
+                    if !session.location.isEmpty {
+                        Label(session.location, systemImage: "mappin.and.ellipse")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.white.opacity(0.85))
+                            .lineLimit(1)
+                    } else if !trailingLabel.isEmpty {
+                        Text(trailingLabel)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.white.opacity(0.65))
+                            .lineLimit(1)
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.38))
+                }
+
+                if !session.note.isEmpty {
+                    Text(session.note)
+                        .font(.caption2)
+                        .foregroundStyle(.white.opacity(0.6))
+                        .multilineTextAlignment(.leading)
+                }
+
+                Divider().overlay(Color.white.opacity(0.08))
+
+                ForEach(Array(session.entries.enumerated()), id: \.offset) { _, entry in
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(entry.unit == WeightUnit.lb ? "\(entry.displayName) (\(entry.unit))" : entry.displayName)
+                                .font(.caption)
+                                .foregroundStyle(.white.opacity(0.72))
+                                .lineLimit(1)
+                            Spacer(minLength: 6)
+                            Text(Self.formatSets(entry.sets))
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.white)
+                                .multilineTextAlignment(.trailing)
+                        }
+                        if !entry.note.isEmpty {
+                            Text(entry.note)
+                                .font(.caption2)
+                                .italic()
+                                .foregroundStyle(.white.opacity(0.5))
+                                .multilineTextAlignment(.leading)
+                        }
+                    }
                 }
             }
-        }
-        .padding(16)
-        .background(
-            GlassCardSurface(
-                cornerRadius: 22,
-                palette: palette,
-                style: style,
-                accentTop: palette.primaryGlow,
-                accentBottom: palette.secondaryGlow,
-                useLiveGlass: false
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                GlassCardSurface(
+                    cornerRadius: 22,
+                    palette: palette,
+                    style: style,
+                    accentTop: palette.primaryGlow,
+                    accentBottom: palette.secondaryGlow,
+                    useLiveGlass: false
+                )
             )
-        )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private static func formatSets(_ sets: [WorkoutSet]) -> String {
+        guard !sets.isEmpty else { return "—" }
+        return sets.map { set in
+            let repsText = set.partialReps > 0 ? "\(set.reps):\(set.partialReps)" : "\(set.reps)"
+            let weightText = set.weight > 0 ? WorkoutStore.formatWeight(set.weight) : "—"
+            let rirText = set.rir.map { " (RIR \(WorkoutStore.formatWeight($0)))" } ?? ""
+            return "\(weightText)×\(repsText)\(rirText)"
+        }.joined(separator: "  ")
     }
 
     private func countSessions(daysBackStart: Int, daysBackEndExclusive: Int) -> Int {
-        let df = DateFormatter()
-        df.dateFormat = "yyyy-MM-dd"
-        let cal = Calendar.current
-        let today = cal.startOfDay(for: Date())
-        return sessions.filter { session in
-            guard let date = df.date(from: session.date) else { return false }
-            let day = cal.startOfDay(for: date)
-            let diff = cal.dateComponents([.day], from: day, to: today).day ?? 999
+        sessions.filter { session in
+            guard let diff = WorkoutDate.daysSince(session.date) else { return false }
             return diff >= daysBackStart && diff < daysBackEndExclusive
         }.count
     }
@@ -460,19 +489,14 @@ struct VolumeCurveCard: View {
     }
 
     private var recentWorkoutWeekdayIndices: Set<Int> {
-        let df = DateFormatter()
-        df.dateFormat = "yyyy-MM-dd"
         let cal = Calendar.current
-        let today = cal.startOfDay(for: Date())
         var result: Set<Int> = []
         for session in sessions {
-            guard let date = df.date(from: session.date) else { continue }
-            let day = cal.startOfDay(for: date)
-            let diff = cal.dateComponents([.day], from: day, to: today).day ?? 99
-            if diff >= 0 && diff < 7 {
-                let wd = cal.component(.weekday, from: date)
-                result.insert((wd + 5) % 7)
-            }
+            guard let date = WorkoutDate.parseISO(session.date),
+                  let diff = WorkoutDate.daysSince(session.date),
+                  diff >= 0 && diff < 7 else { continue }
+            let wd = cal.component(.weekday, from: date)
+            result.insert((wd + 5) % 7)
         }
         return result
     }
@@ -481,7 +505,7 @@ struct VolumeCurveCard: View {
         let values = sessions.map { $0.totalVolumeKg }
         let maxVal = values.max() ?? 1
         let minVal = values.min() ?? 0
-        let span = max(1, maxVal - minVal)
+        let rawSpan = maxVal - minVal
         let peakIdx = values.firstIndex(of: maxVal) ?? max(0, values.count - 1)
         let activeIdx = (selectedIndex != nil && sessions.indices.contains(selectedIndex!)) ? selectedIndex! : peakIdx
         let activeSession = sessions.indices.contains(activeIdx) ? sessions[activeIdx] : nil
@@ -521,7 +545,7 @@ struct VolumeCurveCard: View {
                 let usableW = max(1, w - padX * 2)
                 let pts: [CGPoint] = values.enumerated().map { idx, val in
                     let x = values.count <= 1 ? w / 2 : padX + CGFloat(idx) / CGFloat(values.count - 1) * usableW
-                    let normalized = span > 0 ? (val - minVal) / span : 0.5
+                    let normalized = rawSpan > 0 ? (val - minVal) / rawSpan : 0.5
                     let y = h - padY - CGFloat(normalized) * (h - padY * 2)
                     return CGPoint(x: x, y: y)
                 }
@@ -632,12 +656,14 @@ struct VolumeCurveCard: View {
                 }
             }
 
-            HStack {
-                Spacer()
-                Text("<  \(shortDateDot(sessions.first?.date)) – \(shortDateDot(sessions.last?.date))  >")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.65))
-                Spacer()
+            if !sessions.isEmpty {
+                HStack {
+                    Spacer()
+                    Text(dateRangeLabel)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.65))
+                    Spacer()
+                }
             }
         }
         .padding(20)
@@ -650,21 +676,20 @@ struct VolumeCurveCard: View {
                 accentBottom: palette.secondaryGlow
             )
         )
+        .onChange(of: sessions) { _, _ in selectedIndex = nil }
+    }
+
+    private var dateRangeLabel: String {
+        guard let first = sessions.first?.date else { return "" }
+        guard let last = sessions.last?.date, sessions.count > 1, first != last else {
+            return shortDateDot(first)
+        }
+        return "\(shortDateDot(first)) – \(shortDateDot(last))"
     }
 
     private func selectedReadout(for session: WorkoutSession) -> String {
         let tons = String(format: "%.1f", session.totalVolumeKg / 1000.0)
-        return "\(tons) т · \(shortDateMonthDay(session.date))"
-    }
-
-    private func shortDateMonthDay(_ raw: String) -> String {
-        let inDf = DateFormatter()
-        inDf.dateFormat = "yyyy-MM-dd"
-        guard let date = inDf.date(from: raw) else { return raw }
-        let outDf = DateFormatter()
-        outDf.locale = Locale(identifier: "ru_RU")
-        outDf.dateFormat = "d MMM"
-        return outDf.string(from: date)
+        return "\(tons) т · \(WorkoutDate.shortMonthDay(session.date))"
     }
 
     private func shortDateDot(_ raw: String?) -> String {

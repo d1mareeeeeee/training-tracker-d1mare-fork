@@ -433,23 +433,13 @@ struct GlassCardSurface: View {
 
 struct TopHeaderBar: View {
     let title: String
-    let dayTitle: String?
     let palette: ThemePalette
     let style: DesignStyle
-    var trailingActionIcon: String? = nil
-    var onTrailingAction: (() -> Void)? = nil
-
-    private var dateLabel: String {
-        let df = DateFormatter()
-        df.locale = Locale(identifier: "ru_RU")
-        df.dateFormat = "d MMMM"
-        return df.string(from: Date())
-    }
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(dateLabel)
+                Text(WorkoutDate.headerDate())
                     .font(.caption)
                     .foregroundStyle(.white.opacity(0.65))
                 Text(title)
@@ -461,93 +451,6 @@ struct TopHeaderBar: View {
             }
 
             Spacer(minLength: 6)
-
-            HStack(spacing: 8) {
-                if dayTitle != nil {
-                    dayPill
-                }
-
-                if let icon = trailingActionIcon, let action = onTrailingAction {
-                    Button(action: action) {
-                        Image(systemName: icon)
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.92))
-                            .frame(width: 34, height: 34)
-                            .background(circleButtonBackground)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var dayPill: some View {
-        let content = HStack(spacing: 7) {
-            Circle()
-                .fill(palette.primaryGlow)
-                .frame(width: 6, height: 6)
-                .shadow(color: palette.primaryGlow, radius: 5)
-            Text(dayTitle ?? "")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.white.opacity(0.92))
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-
-        switch style {
-        case .liquidRefraction:
-            if #available(iOS 26.0, *) {
-                content
-                    .glassEffect(.clear.tint(Color(red: 0.04, green: 0.08, blue: 0.16).opacity(0.18)), in: .capsule)
-                    .overlay(Capsule().stroke(Color.white.opacity(0.32), lineWidth: 0.85))
-            } else {
-                content
-                    .background(Color(red: 0.03, green: 0.06, blue: 0.13).opacity(0.54), in: Capsule())
-                    .overlay(Capsule().stroke(Color.white.opacity(0.34), lineWidth: 0.9))
-            }
-        case .hydroflask:
-            content
-                .background {
-                    Capsule()
-                        .fill(Color(red: 0.06, green: 0.08, blue: 0.12).opacity(0.72))
-                    Capsule()
-                        .fill(.thinMaterial)
-                        .opacity(0.42)
-                }
-                .overlay(Capsule().stroke(Color.white.opacity(0.24), lineWidth: 0.9))
-        case .obsidianLens:
-            content
-                .background(Color(red: 0.04, green: 0.05, blue: 0.07).opacity(0.88), in: Capsule())
-                .overlay(Capsule().stroke(Color.white.opacity(0.20), lineWidth: 0.85))
-        }
-    }
-
-    @ViewBuilder
-    private var circleButtonBackground: some View {
-        switch style {
-        case .liquidRefraction:
-            if #available(iOS 26.0, *) {
-                Circle()
-                    .fill(Color.clear)
-                    .glassEffect(.clear.tint(Color(red: 0.04, green: 0.08, blue: 0.16).opacity(0.18)).interactive(), in: .circle)
-                    .overlay(Circle().stroke(Color.white.opacity(0.32), lineWidth: 0.85))
-            } else {
-                Circle()
-                    .fill(Color(red: 0.03, green: 0.06, blue: 0.13).opacity(0.56))
-                    .overlay(Circle().stroke(Color.white.opacity(0.34), lineWidth: 0.9))
-            }
-        case .hydroflask:
-            ZStack {
-                Circle().fill(Color(red: 0.06, green: 0.08, blue: 0.12).opacity(0.72))
-                Circle().fill(.thinMaterial).opacity(0.42)
-            }
-            .overlay(Circle().stroke(Color.white.opacity(0.24), lineWidth: 0.9))
-        case .obsidianLens:
-            Circle()
-                .fill(Color(red: 0.04, green: 0.05, blue: 0.07).opacity(0.90))
-                .overlay(Circle().stroke(Color.white.opacity(0.20), lineWidth: 0.85))
         }
     }
 }
@@ -686,76 +589,4 @@ struct FloatingGlassTabBar: View {
                 .overlay(Capsule().stroke(Color.white.opacity(0.20), lineWidth: 0.85))
         }
     }
-}
-
-// MARK: - Horizontal Edge-Fade Scroll View
-
-struct HorizontalEdgeFadeScrollView<Content: View>: View {
-    let showsChevron: Bool
-    @ViewBuilder let content: () -> Content
-
-    @State private var hasLeadingOverflow: Bool = false
-    @State private var hasTrailingOverflow: Bool = true
-
-    init(showsChevron: Bool = true, @ViewBuilder content: @escaping () -> Content) {
-        self.showsChevron = showsChevron
-        self.content = content
-    }
-
-    var body: some View {
-        HStack(spacing: 4) {
-            scrollView
-                .mask(edgeFadeMask)
-
-            if showsChevron {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white.opacity(hasTrailingOverflow ? 0.50 : 0.16))
-                    .animation(.easeInOut(duration: 0.2), value: hasTrailingOverflow)
-                    .accessibilityHidden(true)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var scrollView: some View {
-        if #available(iOS 18.0, *) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                content()
-            }
-            .onScrollGeometryChange(for: ScrollOverflowState.self) { geo in
-                let offsetX = geo.contentOffset.x + geo.contentInsets.leading
-                let maxOffset = max(0, geo.contentSize.width - geo.containerSize.width)
-                return ScrollOverflowState(
-                    leading: offsetX > 4,
-                    trailing: maxOffset > 4 && offsetX < (maxOffset - 4)
-                )
-            } action: { _, newState in
-                hasLeadingOverflow = newState.leading
-                hasTrailingOverflow = newState.trailing
-            }
-        } else {
-            ScrollView(.horizontal, showsIndicators: false) {
-                content()
-            }
-        }
-    }
-
-    private var edgeFadeMask: some View {
-        LinearGradient(
-            stops: [
-                .init(color: hasLeadingOverflow ? .clear : .black, location: 0.0),
-                .init(color: .black, location: hasLeadingOverflow ? 0.08 : 0.0),
-                .init(color: .black, location: hasTrailingOverflow ? 0.84 : 1.0),
-                .init(color: hasTrailingOverflow ? .clear : .black, location: 1.0)
-            ],
-            startPoint: .leading,
-            endPoint: .trailing
-        )
-    }
-}
-
-private struct ScrollOverflowState: Equatable {
-    let leading: Bool
-    let trailing: Bool
 }

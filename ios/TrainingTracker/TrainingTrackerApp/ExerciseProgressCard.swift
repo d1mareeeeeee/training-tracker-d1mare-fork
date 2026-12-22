@@ -45,7 +45,7 @@ struct ExerciseProgressCard: View {
     private var exercises: [(key: String, name: String)] {
         var seen = Set<String>()
         var result: [(key: String, name: String)] = []
-        for session in sessions.sorted(by: { $0.date > $1.date }) {
+        for session in sessions.reverseChronological {
             for entry in session.entries where !entry.sets.isEmpty && seen.insert(entry.key).inserted {
                 result.append((entry.key, entry.displayName))
             }
@@ -61,23 +61,52 @@ struct ExerciseProgressCard: View {
         exercises.first(where: { $0.key == activeKey })?.name ?? "Выбери упражнение"
     }
 
-    private var points: [ExercisePoint] {
-        let df = DateFormatter()
-        df.dateFormat = "yyyy-MM-dd"
-        let from = period.startDate
-        return sessions.compactMap { session -> ExercisePoint? in
-            guard let date = df.date(from: session.date), date >= from,
-                  let entry = session.entries.first(where: { $0.key == activeKey }),
-                  let top = entry.sets.max(by: { ($0.weight, $0.reps) < ($1.weight, $1.reps) }) else {
-                return nil
+    private var displayUnit: String {
+        for session in sessions.reverseChronological {
+            if let entry = session.entries.first(where: { $0.key == activeKey && !$0.sets.isEmpty }) {
+                return entry.unit
             }
-            return ExercisePoint(id: session.id, date: date, weight: top.weight, reps: top.reps, unit: entry.unit)
         }
-        .sorted { $0.date < $1.date }
+        return WeightUnit.kg
+    }
+
+    private var pointData: (points: [ExercisePoint], converted: Bool) {
+        let targetUnit = displayUnit
+        let from = period.startDate
+        var converted = false
+        var bestByDate: [String: ExercisePoint] = [:]
+
+        for session in sessions.chronological {
+            guard let date = WorkoutDate.parseISO(session.date), date >= from,
+                  let entry = session.entries.first(where: { $0.key == activeKey }),
+                  !entry.sets.isEmpty else {
+                continue
+            }
+            if entry.unit != targetUnit {
+                converted = true
+            }
+            guard let top = entry.sets.max(by: {
+                (WeightUnit.convert($0.weight, from: entry.unit, to: targetUnit), $0.reps)
+                    < (WeightUnit.convert($1.weight, from: entry.unit, to: targetUnit), $1.reps)
+            }) else { continue }
+            let weight = WeightUnit.convert(top.weight, from: entry.unit, to: targetUnit)
+            let candidate = ExercisePoint(id: session.id, date: date, weight: weight, reps: top.reps, unit: targetUnit)
+            if let existing = bestByDate[session.date] {
+                if (candidate.weight, candidate.reps) >= (existing.weight, existing.reps) {
+                    bestByDate[session.date] = candidate
+                }
+            } else {
+                bestByDate[session.date] = candidate
+            }
+        }
+
+        let sortedPoints = bestByDate.values.sorted { $0.date < $1.date }
+        return (sortedPoints, converted)
     }
 
     var body: some View {
-        let pts = points
+        let result = pointData
+        let pts = result.points
 
         VStack(alignment: .leading, spacing: 14) {
             HStack {
@@ -85,6 +114,11 @@ struct ExerciseProgressCard: View {
                     .font(.system(size: 16, weight: .medium))
                     .foregroundStyle(.white)
                 Spacer()
+                if result.converted && !pts.isEmpty {
+                    Text("в \(displayUnit)")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.55))
+                }
             }
 
             if exercises.isEmpty {
@@ -125,6 +159,7 @@ struct ExerciseProgressCard: View {
         )
         .onChange(of: period) { _, _ in selectedPoint = nil }
         .onChange(of: selectedKey) { _, _ in selectedPoint = nil }
+        .onChange(of: sessions) { _, _ in selectedPoint = nil }
     }
 
     private var exerciseMenu: some View {
@@ -159,7 +194,7 @@ struct ExerciseProgressCard: View {
                 Text("\(WorkoutStore.formatWeight(shown.weight)) \(shown.unit) × \(shown.reps)")
                     .font(.system(size: 22, weight: .semibold).monospacedDigit())
                     .foregroundStyle(.white)
-                Text(Self.shortDate(shown.date))
+                Text(WorkoutDate.shortMonthDay(shown.date))
                     .font(.caption)
                     .foregroundStyle(.white.opacity(0.6))
                 Spacer()
@@ -189,14 +224,14 @@ struct ExerciseProgressCard: View {
                     .symbolSize(p.id == selectedPoint?.id ? 90 : 36)
             }
         }
-        .chartXScale(domain: period.startDate...Date())
+        .chartXScale(domain: period.startDate...max(Date(), pts.last?.date ?? Date()))
         .chartYScale(domain: max(0, lo - pad)...(hi + pad))
         .chartXAxis {
             AxisMarks(values: .automatic(desiredCount: 4)) { value in
                 AxisGridLine().foregroundStyle(Color.white.opacity(0.08))
                 AxisValueLabel {
                     if let d = value.as(Date.self) {
-                        Text(Self.shortDate(d))
+                        Text(WorkoutDate.shortMonthDay(d))
                             .foregroundStyle(.white.opacity(0.55))
                     }
                 }
@@ -226,12 +261,5 @@ struct ExerciseProgressCard: View {
             }
         }
         .frame(height: 180)
-    }
-
-    private static func shortDate(_ date: Date) -> String {
-        let df = DateFormatter()
-        df.locale = Locale(identifier: "ru_RU")
-        df.dateFormat = "d MMM"
-        return df.string(from: date)
     }
 }
